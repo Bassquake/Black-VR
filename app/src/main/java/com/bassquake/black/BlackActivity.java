@@ -66,6 +66,11 @@ public class BlackActivity extends SDLActivity {
         }
     }
 
+    // the installed version, from the game's thread: the options' UPDATES heading shows it (native/update.cpp)
+    public String installedVersionName() {
+        return UpdateChecker.installedVersion(this);
+    }
+
     // STARTUP UPDATE CHECK in the options menu, from the game's thread
     public boolean isStartupCheckEnabled() {
         return UpdateChecker.startupCheck(this);
@@ -82,6 +87,10 @@ public class BlackActivity extends SDLActivity {
     private static native void nativeLooseAxes(float lx, float ly, float rx, float ry, float lt, float rt, float hx,
                                                float hy);
     private static native void nativeLooseRelease();
+    private static native void nativeUpdateAvailable(String tag);  // the headset's newer release (tellOfUpdate)
+    // the headset's Check for Updates, as native/update.cpp numbers it: asking, none newer, GitHub not reached
+    private static final int UPDATE_CHECKING = 1, UPDATE_LATEST = 2, UPDATE_FAILED = 3;
+    private static native void nativeUpdateCheck(int state);
 
     private static boolean loose(InputEvent e, int sources) {
         return !mBrokenLibraries && (e.getSource() & sources) != 0
@@ -145,12 +154,19 @@ public class BlackActivity extends SDLActivity {
         runOnUiThread(() -> {
             if (checking) return;
             checking = true;
-            Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show();
+            // the headset can't show a toast or a dialog over the immersive view: the row's value tells instead
+            boolean quest = "quest".equals(BuildConfig.FLAVOR) && !mBrokenLibraries;
+            if (quest) nativeUpdateCheck(UPDATE_CHECKING);
+            else Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show();
             UpdateChecker.check(this, true, (r, failed) -> {
                 checking = false;
                 if (r != null) {
                     update = r;
                     tellOfUpdate();
+                    return;
+                }
+                if (quest) {
+                    nativeUpdateCheck(failed ? UPDATE_FAILED : UPDATE_LATEST);
                     return;
                 }
                 if (isFinishing() || (dialog != null && dialog.isShowing())) return;
@@ -269,6 +285,13 @@ public class BlackActivity extends SDLActivity {
 
     // the newer release, once the app is in front with no other dialog up; shown once a run
     private void tellOfUpdate() {
+        // the headset shows only the immersive view, the dialog would be drawn behind it unseen: the title screen's
+        // watermark says so instead (native/update.cpp)
+        if ("quest".equals(BuildConfig.FLAVOR)) {
+            if (update != null && !mBrokenLibraries) nativeUpdateAvailable(update.tag);
+            update = null;
+            return;
+        }
         if (update == null || importing || !resumed || isFinishing() || (dialog != null && dialog.isShowing())) return;
         UpdateChecker.Release r = update;
         update = null;

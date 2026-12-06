@@ -71,6 +71,11 @@ namespace host {
 void CheckForUpdates();
 bool StartupCheck();  // whether each launch asks GitHub
 void SetStartupCheck(bool on);
+#ifdef BLACK_VR
+// the headset, where the activity's dialogs can't be seen: what the check found, for CHECK FOR UPDATES' value
+std::string AvailableUpdate();  // a newer release's tag, empty while there is none
+int UpdateCheckState();         // 0 not asked, 1 asking, 2 none newer, 3 GitHub not reached
+#endif
 }  // namespace host
 
 namespace app {
@@ -651,6 +656,21 @@ void StepInputRow(int id, int step, char (&text)[64]) {
         case kCheckUpdates:
             // any step asks; the answer comes in a dialog over the game
             if (step) host::CheckForUpdates();
+#ifdef BLACK_VR
+            // the answer here, not in a dialog the headset can't show; a step asks again
+            if (std::string tag = host::AvailableUpdate(); !tag.empty()) {
+                std::snprintf(text, sizeof(text), "%s AVAILABLE", tag.c_str());
+                for (char* c = text; *c; c++) *c = char(std::toupper(static_cast<unsigned char>(*c)));
+                break;
+            }
+            switch (host::UpdateCheckState()) {
+                case 1: std::snprintf(text, sizeof(text), "CHECKING..."); break;
+                case 2: std::snprintf(text, sizeof(text), "UP TO DATE"); break;
+                case 3: std::snprintf(text, sizeof(text), "NO CONNECTION"); break;
+                default: std::snprintf(text, sizeof(text), "CHECK"); break;
+            }
+            break;
+#endif
             std::snprintf(text, sizeof(text), "CHECK");
             break;
         case kGyroSensitivity:

@@ -37,6 +37,12 @@ using flash::Set;
 using flash::String;
 using flash::Text;
 
+#ifdef BLACK_VR
+namespace host {
+std::string AppVersion();  // native/update.cpp: the installed version, empty if the activity didn't say
+}
+#endif
+
 namespace {
 
 // as menu.cpp's pages, but for the cheats: those are in the panel the touch controls' gear button opens. The
@@ -860,7 +866,13 @@ void UpdateTexts(X86Context& ctx, Page& p) {
         bool arrows = Steppable(row) && !p.capture && !IsChoice(p, p.top + i);
         if (IsChoice(p, p.top + i)) value = " ";
         std::string name = app::Ui(row ? row->label : "RESTORE DEFAULTS");
-        Write(g_fields[kName + i], IsHeading(row) ? "- " + name + " -" : name);
+        std::string shown = IsHeading(row) ? "- " + name + " -" : name;
+#ifdef BLACK_VR
+        // the headset has no app page to look the version up on: the UPDATES heading says which is installed
+        if (IsHeading(row) && std::strcmp(row->label, "UPDATES") == 0)
+            if (std::string v = host::AppVersion(); !v.empty()) shown += " CURRENTLY V" + v;
+#endif
+        Write(g_fields[kName + i], shown);
         Write(g_fields[kValue + i], value);
         for (int side = 0; side < 2; side++) Write(g_fields[(side ? kRight : kLeft) + i], arrows ? kArrows[side] : " ");
         uint32_t from = flash::FirstChild(p.name[i]);

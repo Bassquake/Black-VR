@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <string>
 
 #include "app/app.h"
 #include "common/aspect.h"
@@ -23,6 +24,12 @@ using flash::kClipY;
 namespace game {
 void DrawEsp(X86Context& ctx, float unit);  // esp.cpp
 }
+
+#ifdef BLACK_VR
+namespace host {
+std::string AvailableUpdate();  // native/update.cpp: a newer release's tag, empty while there is none
+}
+#endif
 
 namespace {
 
@@ -150,7 +157,17 @@ void DrawOverlay(X86Context& ctx, uint8_t*) {
     float& width = G<float>(font + kFontScale);
     float game_width = width;
     float output_width = game::Aspect() * 480;
-    float watermark_x = output_width - kWatermarkRight - TextWidth(font, kWatermark) + slide.value_or(0.0f);
+    float watermark_end = output_width - kWatermarkRight + slide.value_or(0.0f);
+    float watermark_x = watermark_end - TextWidth(font, kWatermark);
+    // the headset has no dialog the player can see: a newer release is told of on a line of its own under the
+    // watermark, ending where it does; on its row it would run into the legend's confirm prompt
+    std::string notice;
+#ifdef BLACK_VR
+    if (watermark) {
+        std::string tag = host::AvailableUpdate();
+        if (!tag.empty()) notice = tag + " available";
+    }
+#endif
     CallGuest(ctx, kBegin, {});
     if (esp) game::DrawEsp(ctx, view.unit);
     width = game_width * view.narrow;
@@ -160,6 +177,9 @@ void DrawOverlay(X86Context& ctx, uint8_t*) {
         DrawText(ctx, font, view, text, kMargin, kMargin, true);
     }
     if (watermark) DrawText(ctx, font, view, kWatermark, watermark_x, kWatermarkTop, false);
+    if (!notice.empty())
+        DrawText(ctx, font, view, notice.c_str(), watermark_end - TextWidth(font, notice.c_str()),
+                 kWatermarkTop + kSize + 2, false);
     width = game_width;
     if (R32(kQuads)) CallGuest(ctx, kFlush, {});
     CallGuest(ctx, kEnd, {});
