@@ -259,7 +259,8 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kCheckUpdates, kTouchSensitivity, kLeftDeadzone, kRightDeadzone, kLeftSensitivity, kRightSensitivity,
              kScreenFilter, kGyroInvertX, kGyroInvertY, kUnlockLevels, kUnlockBlackOps, kTouchSkin, kCredit, kBloom,
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
-             kDynamicMax, kDynamicHold, kAutoUpdate, kHeadsetResolution, kHeadShake, kLeftHand, kHeadsetRefresh };
+             kDynamicMax, kDynamicHold, kAutoUpdate, kHeadsetResolution, kHeadShake, kLeftHand, kHeadsetRefresh,
+             kTurning, kSnapAngle, kTurnSpeed };
 
 using rows::Kind;
 using rows::Row;
@@ -317,6 +318,9 @@ constexpr Row kControllerRows[] = {
 #ifdef BLACK_VR
     {Kind::Value, kHeadShake, "HEAD SHAKE"},
     {Kind::Value, kLeftHand, "LEFT HAND"},
+    {Kind::Value, kTurning, "TURNING"},
+    {Kind::Value, kSnapAngle, "SNAP ANGLE"},
+    {Kind::Value, kTurnSpeed, "TURN SPEED"},
 #endif
     {Kind::Value, kLeftDeadzone, "LEFT STICK DEADZONE"},
     {Kind::Value, kRightDeadzone, "RIGHT STICK DEADZONE"},
@@ -653,6 +657,22 @@ void StepInputRow(int id, int step, char (&text)[64]) {
             std::snprintf(text, sizeof(text), "%s", OnOff(id == kGyroInvertX ? x : y));
             break;
         }
+        case kTurning:
+            // the headset's right stick: snap (the default, kinder to a queasy stomach) or smooth
+            if (step) o.smooth_turn = !o.smooth_turn;
+            std::snprintf(text, sizeof(text), "%s", o.smooth_turn ? "SMOOTH" : "SNAP");
+            break;
+        case kSnapAngle: {
+            constexpr uint32_t kAngles[] = {15, 30, 45, 90};
+            if (step) o.snap_degrees = kAngles[StepTable(kAngles, o.snap_degrees, step)];
+            std::snprintf(text, sizeof(text), "%u DEG", kAngles[StepTable(kAngles, o.snap_degrees, 0)]);
+            break;
+        }
+        case kTurnSpeed:
+            // degrees a second with the stick pushed all the way, 60 to 360 in steps of 30
+            if (step) o.turn_speed = uint32_t(StepRange(int(o.turn_speed), 60, 360, 30, step));
+            std::snprintf(text, sizeof(text), "%u DEG/S", o.turn_speed);
+            break;
         case kLeftDeadzone:
         case kRightDeadzone: {
             // 0% to 50% of the stick's travel in steps of 1, 0 leaves the game's own
@@ -1104,11 +1124,13 @@ void rows::Defaults(int page) { RestoreDefaults(page); }
 // the recomp's own pages share one set of defaults, too much to undo from one of them
 bool rows::Restorable(int page) { return page == kKeyboardPage || page == kCheatsPage; }
 
-// the dynamic resolution's rows while it is on, RENDER RESOLUTION while it is off
+// the dynamic resolution's rows while it is on, RENDER RESOLUTION while it is off; the turning's own row for each
 bool rows::Enabled(const Row& row) {
     if (row.kind != Kind::Value) return true;
     bool dynamic = game::Opt().dynamic_resolution;
     switch (row.id) {
+        case kSnapAngle: return !game::Opt().smooth_turn;
+        case kTurnSpeed: return game::Opt().smooth_turn;
         case kRenderResolution: return !dynamic;
         case kDynamicTarget:
         case kDynamicMin:

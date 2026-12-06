@@ -35,8 +35,13 @@ struct Options {
     // the headset: the game's Vibration (a profile's own setting, Off as the game starts one) turned On once, at
     // the first profile the headset loads; what the player picks after is theirs
     bool vibration_defaulted = !kHeadsetDefaults;
-    bool head_shake = true;
-    bool left_hand = false;  // the headset: the gun in the left hand and the controls mirrored (native/xr.cpp)  // the headset: the view kicked by the player's shots (off can spare a queasy stomach)
+    bool head_shake = true;  // the headset: the view kicked by the player's shots (off can spare a queasy stomach)
+    bool left_hand = false;  // the headset: the gun in the left hand and the controls mirrored (native/xr.cpp)
+    // the headset's right stick turns the body: in steps of snap_degrees a flick, or smoothly at up to turn_speed
+    // degrees a second as far as it is pushed (native/xr.cpp)
+    bool smooth_turn = false;
+    uint32_t snap_degrees = 30;
+    uint32_t turn_speed = 180;
     uint32_t anti_aliasing = 0;  // 0 off, 1 FXAA as the frame goes onto the screen, 2 SSAA: twice the resolution
     bool hdr = false;  // a tone map that brings back the colours the console's overbright look burns out
     uint32_t draw_distance = 1;  // times the game's LOD and draw distances

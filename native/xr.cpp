@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -71,10 +72,11 @@ std::atomic<XrTime> g_latest_time{0};  // g_display_time for the game thread
 XrSpace g_head = XR_NULL_HANDLE;
 std::atomic<bool> g_used_on{false};
 
-// snap turn (Merge, game thread): degrees a flick of the right stick turns, where it counts and lets go; the turns
-// owed to the game's yaw (TakeSnap)
-constexpr float kSnapDegrees = 30.0f;
+// turning (Merge, game thread): a flick of the right stick snaps game::Opt().snap_degrees, where it counts and lets
+// go; or a smooth turn past the deadzone, faster the further it goes; the turns owed to the game's yaw (TakeSnap)
 constexpr float kSnapAt = 0.7f, kSnapRelease = 0.3f;
+constexpr float kSmoothFrom = 0.15f;
+std::chrono::steady_clock::time_point g_turn_t{};  // the last smooth step, for its time
 constexpr float kDpadAt = 0.6f;
 std::atomic<float> g_snap{0};
 bool g_snap_held = false;
@@ -1169,12 +1171,24 @@ void Merge(int port, input::Pad& p) {
     bool up = !across && sy > kDpadAt, down = !across && sy < -kDpadAt;
     bool left = across && sx < -kDpadAt, right = across && sx > kDpadAt;
     if (g_in_play) {
-        if (!g_snap_held && across && std::fabs(sx) > kSnapAt) {
-            // yaw is positive left
-            g_snap.store(g_snap.load() + (sx > 0 ? -kSnapDegrees : kSnapDegrees));
-            g_snap_held = true;
+        // yaw is positive left
+        const game::Options& o = game::Opt();
+        auto now = std::chrono::steady_clock::now();
+        if (o.smooth_turn) {
+            // the time since the last read, capped: a pause or a hitch doesn't spin the view
+            float dt = std::min(std::chrono::duration<float>(now - g_turn_t).count(), 0.05f);
+            float push = (std::fabs(sx) - kSmoothFrom) / (1.0f - kSmoothFrom);
+            if (across && push > 0)
+                g_snap.store(g_snap.load() - std::copysign(push * float(o.turn_speed) * dt, sx));
+            g_snap_held = false;
+        } else {
+            if (!g_snap_held && across && std::fabs(sx) > kSnapAt) {
+                g_snap.store(g_snap.load() + (sx > 0 ? -float(o.snap_degrees) : float(o.snap_degrees)));
+                g_snap_held = true;
+            }
+            if (std::fabs(sx) < kSnapRelease) g_snap_held = false;
         }
-        if (std::fabs(sx) < kSnapRelease) g_snap_held = false;
+        g_turn_t = now;
         left = right = false;
         // the right grip held: the stick's up and down are the next and the last weapon (the dpad's right, left),
         // not the firing mode and the health pack
