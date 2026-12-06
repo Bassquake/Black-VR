@@ -143,12 +143,13 @@ void NewFrame(float width, float height) {
         io.AddKeyEvent(ImGuiKey_GamepadBack, (tp.buttons & 0x20) != 0);
         io.AddKeyEvent(ImGuiKey_GamepadDpadUp, stick_dir(tp.ry, 1));
         io.AddKeyEvent(ImGuiKey_GamepadDpadDown, stick_dir(tp.ry, -1));
-        io.AddKeyEvent(ImGuiKey_GamepadDpadLeft, stick_dir(tp.rx, -1));
-        io.AddKeyEvent(ImGuiKey_GamepadDpadRight, stick_dir(tp.rx, 1));
         auto axis = [&](ImGuiKey neg, ImGuiKey pos, float v) {
             io.AddKeyAnalogEvent(neg, v < -0.3f, v < -0.3f ? -v : 0);
             io.AddKeyAnalogEvent(pos, v > 0.3f, v > 0.3f ? v : 0);
         };
+        // its left and right as the right stick, not the dpad: the dpad's are nav moves, which take the focus off a
+        // row for the frame they are pressed in, so it never saw them (menu.cpp OptionRow steps on these)
+        axis(ImGuiKey_GamepadRStickLeft, ImGuiKey_GamepadRStickRight, tp.rx / 32767.0f);
         axis(ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight, tp.lx / 32767.0f);
         // the pad's y is up, ImGui's stick down is positive
         axis(ImGuiKey_GamepadLStickUp, ImGuiKey_GamepadLStickDown, -tp.ly / 32767.0f);
