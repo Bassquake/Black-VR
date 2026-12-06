@@ -18,7 +18,7 @@
 </p>
 
 > [!IMPORTANT]
-> This release contains **no game assets**. You need the files from your own legally acquired copy of *Black* (USA or Europe release).
+> The APK contains the game's program code, recompiled from the original `default.xbe`, but **none of the game's data** (levels, models, textures, sound, music or videos). You need the files from your own legally acquired copy of *Black* (USA or Europe release).
 
 ## 📦 Download
 

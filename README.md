@@ -6,7 +6,7 @@ Using the unofficial android port of Black from [RanggaCasper](https://github.co
 [YouTube video](https://www.youtube.com/watch?v=xVwFgBVxQNE).
 
 > [!NOTE]
-> This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
+> The APK contains the game's program code, recompiled from the original `default.xbe` to run on the Quest. It does not include any of the game's data: levels, models, textures, sound, music or videos. You must provide those from your own legally acquired copy of the game to play, and the game's `default.xbe` to build.
 
 ## Installation
 
