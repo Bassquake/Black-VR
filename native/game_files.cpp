@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
+#include <map>
 
 #include "app/app.h"
 #include "core/log.h"
@@ -214,13 +216,17 @@ std::string Utf8(const wchar_t* w) {
 }
 
 // an image cut short (a copy that stopped, a bad download) still opens, its folders being near the start; the game
-// then fails a read later and shows its dirty disc screen. Its files are checked against its size, for the log
-void CheckImage(const kernel::Disc& disc, const fs::path& iso) {
+// then fails a read later and shows its dirty disc screen. Its files are checked against its size: one still being
+// copied in (the headset's game is looked for while the app is open) is waited for until it stops growing; one
+// that stopped short goes ahead, for the log. False: not yet
+constexpr auto kCopySettle = std::chrono::seconds(3);
+
+bool CheckImage(const kernel::Disc& disc, const fs::path& iso) {
     std::error_code ec;
     uint64_t size = fs::file_size(iso, ec);
     if (ec) {
         LOGE("game: %s: its size cannot be read: %s", iso.string().c_str(), ec.message().c_str());
-        return;
+        return true;
     }
     uint64_t end = 0;
     size_t files = 0, past = 0;
@@ -242,10 +248,25 @@ void CheckImage(const kernel::Disc& disc, const fs::path& iso) {
             if (file_end > size && past++ == 0) first = name;
         }
     }
+    if (past) {
+        // the size it had and since when: short and unchanged that long, the copy has stopped
+        static std::map<std::string, std::pair<uint64_t, std::chrono::steady_clock::time_point>> seen;
+        auto now = std::chrono::steady_clock::now();
+        auto [it, added] = seen.try_emplace(iso.string(), size, now);
+        if (added || it->second.first != size) {
+            if (added)
+                LOGR("Game: %s is %llu of %llu bytes, waiting for its copy to finish", iso.string().c_str(),
+                     (unsigned long long)size, (unsigned long long)end);
+            it->second = {size, now};
+            return false;
+        }
+        if (now - it->second.second < kCopySettle) return false;
+    }
     LOGR("Game: image %llu bytes, %zu files up to byte %llu", (unsigned long long)size, files, (unsigned long long)end);
     if (past)
         LOGE("game: %s is cut short: %zu of its files end past its %llu bytes, %s the first; copy the image again",
              iso.string().c_str(), past, (unsigned long long)size, first.c_str());
+    return true;
 }
 
 // no game yet: the activity's dialog tells the player where it goes and asks for the access; this waits a moment
@@ -363,7 +384,7 @@ int Search(GameFiles& game) {
                 LOGW("game: %s has no %s", iso.string().c_str(), IMAGE_XBE);
                 continue;
             }
-            CheckImage(*disc, iso);
+            if (!CheckImage(*disc, iso)) continue;
             if (consider(assets, iso, std::move(xbe), std::move(disc))) return 1;
         }
     }

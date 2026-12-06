@@ -30,14 +30,14 @@
 
 - Turn on **developer mode** for your headset in the Meta Horizon phone app.
 - Install **`{{APK}}`** with [SideQuest](https://sidequestvr.com/setup-howto) on your PC.
-- In the headset, open **Black VR** from **Unknown Sources** in your Library and allow **all files access**.
-- With the headset plugged into your PC, copy your `.iso` (or `default.xbe` and its folders) into the **`Black`** folder on the headset.
+- In the headset, open **Black VR** from **Unknown Sources** in your Library, then quit it. This makes its folder.
+- In SideQuest's **Files** tab, copy your `.iso` (or `default.xbe` and its folders) into **sdcard > Android > data > com.bassquake.black.vr > files > assets**.
 - Open **Black VR** again. It finds the game and starts.
 
 The full steps are in the [README](https://github.com/Bassquake/Black-VR#meta-quest).
 
 > [!TIP]
-> Settings, saves and logs are stored in `Android/data/com.bassquake.black.vr/files` on the headset.
+> Settings, saves and logs are stored in `Android/data/com.bassquake.black.vr/files` on the headset. Uninstalling deletes them and the game copy; updating keeps them.
 
 ## ✨ Features
 

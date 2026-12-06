@@ -217,6 +217,9 @@ public class BlackActivity extends SDLActivity {
     }
 
     private void askForGame() {
+        // the headset shows only the immersive view, a dialog would wait unseen: its game goes in the app's own
+        // folder (the README's steps), which needs no access and the native side keeps looking in
+        if ("quest".equals(BuildConfig.FLAVOR)) return;
         if (importing || (dialog != null && dialog.isShowing())) return;
         File own = getExternalFilesDir(null);
         if (own != null && hasGame(new File(own, "assets"))) return;

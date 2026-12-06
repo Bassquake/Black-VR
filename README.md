@@ -28,11 +28,10 @@ Using the unofficial android port of Black from [RanggaCasper](https://github.co
 - In the headset, choose **Allow** when it asks about USB debugging (tick **Always allow**).
 - Drag the APK file onto the SideQuest window and wait for it to finish.
 
-**3. Let the game see your files**
+**3. Make the game's folder**
 - In the headset, open **Library**, change the filter to **Unknown Sources** and open **Black VR**.
-- If it asks for **all files access**, turn it **on**.
-- Quit the app by pressing Meta button and then quit app.
-- This makes a folder called **sdcard > Android > data > com.bassquake.black.vr > files > assets** on the headset.
+- Quit it straight away: press the **Meta** button, then quit the app.
+- This makes the folder **sdcard > Android > data > com.bassquake.black.vr > files > assets** on the headset.
 
 **4. Copy the game in**
 - In SideQuest, go to Files tab.
@@ -44,12 +43,15 @@ Using the unofficial android port of Black from [RanggaCasper](https://github.co
 
 Settings, saves and logs are in `Android/data/com.bassquake.black.vr/files` on the headset.
 
+> [!WARNING]
+> Uninstalling Black VR deletes that whole folder: your saves, and the game copy too. Copy them to your PC first if you want to keep them. Installing an update over the top keeps them.
+
 ## Building
 Building requires a Windows PC.
 
 ### 1. Clone the repository
 ```
-git clone https://github.com/Bassquake/Black-Android-VR.git
+git clone https://github.com/Bassquake/Black-VR.git
 ```
 
 ### 2. Add the game files
