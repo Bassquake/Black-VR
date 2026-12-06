@@ -46,6 +46,9 @@ Settings, saves and logs are in `Android/data/com.bassquake.black.vr/files` on t
 > [!WARNING]
 > Uninstalling Black VR deletes that whole folder: your saves, and the game copy too. Copy them to your PC first if you want to keep them. Installing an update over the top keeps them.
 
+> [!NOTE]
+> **Installed Black VR before 6 December 2026?** That early download was signed with a temporary key, so newer versions won't install over it (SideQuest says the signatures don't match). Uninstall it once, then install the latest release. To keep your saves and settings, copy `Android/data/com.bassquake.black.vr/files` to your PC with SideQuest before uninstalling, and copy it back after installing. Every version after that updates normally.
+
 ## Building
 Building requires a Windows PC.
 
