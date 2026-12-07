@@ -36,6 +36,8 @@ constexpr Entry kEntries[] = {
     {"TOUCH CONTROLS", {u"Commandes tactiles", u"Touch-Steuerung", u"Comandi touch", u"Controles táctiles", u"Kontrol sentuh"}},
     {"MOTION CONTROLS", {u"Commandes de mouvement", u"Bewegungssteuerung", u"Comandi di movimento", u"Controles de movimiento", u"Kontrol gerak"}},
     {"CONTROLLER", {u"Manette", u"Controller", u"Controller", u"Mando", u"Kontroler"}},
+    {"CONTROL SETUP", {u"Configuration des commandes", u"Steuerung einrichten", u"Configurazione comandi",
+                       u"Configuración de controles", u"Pengaturan kontrol"}},
     {"UPDATES", {u"Mises à jour", u"Updates", u"Aggiornamenti", u"Actualizaciones", u"Pembaruan"}},
     {"WEAPONS", {u"Armes", u"Waffen", u"Armi", u"Armas", u"Senjata"}},
     {"PLAYER", {u"Joueur", u"Spieler", u"Giocatore", u"Jugador", u"Pemain"}},

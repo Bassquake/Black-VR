@@ -47,9 +47,13 @@ namespace {
 
 // as menu.cpp's pages, but for the cheats: those are in the panel the touch controls' gear button opens. The
 // credits are a page with no button here, the title menu's CREDITS opens it
-const char* const kCaptions[] = {"GRAPHICS", "TOUCH CONTROLS", "GENERAL", "MOUSE AND KEYBOARD", "CHEATS", "CREDITS"};
+const char* const kCaptions[] = {"GRAPHICS", "TOUCH CONTROLS", "GENERAL", "MOUSE AND KEYBOARD", "CHEATS", "CREDITS",
+                                 "CONTROL SETUP"};
 constexpr int kEntries = 4;
 constexpr int kCreditsMode = 6;
+// the PAGE row's round (modes): the control setup's rows too, which the title menu's CONTROLLER SETUP has but the
+// pause menu's options have no way to
+constexpr int kRound[] = {1, 7, 2, 3, 4};
 constexpr int kSlots = 8;
 constexpr int kDepth = 100;
 constexpr int kEscape = 0x1B;
@@ -819,7 +823,9 @@ void ApplyRowInput(size_t slot, uint32_t id, bool locked) {
     bool changes = id >= kInputLeft && id <= kInputConfirm;
     if (row == &kPageRow && changes) {
         // round the pages, left the other way
-        p.mode = id == kInputLeft ? (p.mode + kEntries - 2) % kEntries + 1 : p.mode % kEntries + 1;
+        constexpr int n = int(std::size(kRound));
+        int at = int(std::find(kRound, kRound + n, p.mode) - kRound) % n;
+        p.mode = kRound[(at + (id == kInputLeft ? n - 1 : 1)) % n];
         Fill(p);
     } else if (value && changes && IsChoice(p, p.top + slot)) {
         // ON on the left, OFF on the right, as the game's; a confirm swaps

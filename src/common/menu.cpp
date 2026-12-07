@@ -769,6 +769,7 @@ constexpr int kGeneralPage = 2;
 constexpr int kKeyboardPage = 3;
 constexpr int kCheatsPage = 4;
 constexpr int kCreditsPage = 5;
+constexpr int kControllerPage = 6;  // the game's options only: the sticks' rows, as its control setup page has them
 
 void RestoreDefaults(int page) {
     game::Options& o = game::Opt();
@@ -1149,6 +1150,10 @@ const rows::Row* rows::Page(int page, size_t* count) {
     if (page == kGeneralPage) {
         *count = std::size(kGeneralRows);
         return kGeneralRows;
+    }
+    if (page == kControllerPage) {
+        *count = std::size(kControllerRows);
+        return kControllerRows;
     }
     *count = std::size(kGraphicsRows);
     return kGraphicsRows;
