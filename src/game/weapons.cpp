@@ -946,7 +946,13 @@ const std::map<std::string, float> kGunSides = {{"SNR", 0.04f}, {"SN5", 0.04f}};
 // and how far each gun's drawn barrel points off the controller's ahead (degrees: pitch up, yaw right), as tried in
 // the headset: the shots and the crosshair are turned onto it
 const std::map<std::string, std::array<float, 2>> kAimFixes = {
-    {"PST", {0, -0.8f}}, {"PS5", {0, -0.8f}}, {"AK1", {0, 3.5f}}, {"AK5", {0, 3.5f}},
+    {"AK1", {0, 3.5f}},     {"AK5", {0, 3.5f}},     {"ASR", {1.3f, -0.7f}},  {"AS5", {1.3f, -0.7f}},
+    {"GRL", {3, -4}},       {"M16", {-0.5f, 0.25f}}, {"M45", {-0.5f, 0.25f}}, {"BNS", {2, 0}},
+    {"HVY", {2, -3.5f}},    {"HV5", {2, -3.5f}},    {"SM3", {0, -2}},        {"MC5", {0, -2}},
+    {"MP1", {2.5f, -2.5f}}, {"MP5", {2.5f, -2.5f}}, {"MGN", {2, -5}},        {"MG5", {2, -5}},
+    {"P90", {3, -4}},       {"P95", {3, -4}},       {"RPG", {2, -2}},        {"SHG", {-2, -1.5f}},
+    {"SH5", {-2, -1.5f}},   {"SMG", {1, 1}},        {"SM5", {1, 1}},         {"RM1", {2, -2}},
+    {"RM5", {2, -2}},
 };
 
 // held in one hand only: the other hand's grip does not take the barrel. Pistol, Glock, magnum, MAC-10 (and the

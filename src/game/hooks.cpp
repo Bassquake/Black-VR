@@ -448,7 +448,6 @@ struct AimSwap {
     float kept[12] = {};
     float kept_target[4] = {};
     float kept_yaw = 0, kept_pitch = 0;
-    float diag_dist = -1, diag_raw = -1;  // TEMPORARY: the aim hit's distance as found, and as used
     explicit AimSwap(uint32_t weapon, bool aim_target = true) {
         uint32_t me = R32(weapon + kWeaponOwner);
         if (me != Player() || !xr::InPlay()) return;
@@ -476,9 +475,7 @@ struct AimSwap {
             const float* eye = &G<float>(me + kPlayerEye);
             float d = 0;
             for (int i = 0; i < 3; i++) d += (t[i] - eye[i]) * (t[i] - eye[i]);
-            diag_raw = std::sqrt(d);
             d = std::max(std::sqrt(d), 0.5f);
-            diag_dist = d;
             for (int i = 0; i < 3; i++) t[i] = eye[i] + m[8 + i] * d;
         }
         controller = game::AimController();
@@ -538,18 +535,6 @@ X86_FUNC(sub_001EEFD0) {
     bool shot = Rounds(weapon) < rounds;
     RestoreAmmo(weapon, kept);
     uint32_t me = R32(weapon + kWeaponOwner);
-    // TEMPORARY: each of the player's shots, to tell the guns' apart
-    if (shot && me == Player() && swap.target) {
-        const float* t = &G<float>(swap.target);
-        const float* eye = &G<float>(me + kPlayerEye);
-        const float* f = &G<float>(swap.axes + 32);
-        float dir[3] = {t[0] - eye[0], t[1] - eye[1], t[2] - eye[2]};
-        float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-        float dot = len > 0 ? (dir[0] * f[0] + dir[1] * f[1] + dir[2] * f[2]) / len : 0;
-        LOGR("aim diag: weapon %08X type %u: hit %.2f m (used %.2f), target after %.2f m, off the aim %.2f deg",
-             unsigned(weapon), unsigned(G<uint8_t>(weapon)), swap.diag_raw, swap.diag_dist, len,
-             std::acos(std::clamp(dot, -1.0f, 1.0f)) * 57.29578f);
-    }
     // the rapid fire cheat: a shot's wait, its fire mode's +0x20, is that many times shorter
     uint32_t faster = std::clamp(game::Opt().rapid_fire, 1u, 4u);
     if (shot && me == Player() && wait > 0) wait /= float(faster);

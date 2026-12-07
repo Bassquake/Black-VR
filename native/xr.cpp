@@ -9,7 +9,6 @@
 #ifdef BLACK_VR
 
 #include <jni.h>
-#include <sys/system_properties.h>
 #include <unistd.h>
 
 #define XR_USE_PLATFORM_ANDROID
@@ -626,25 +625,7 @@ static XrQuaternionf WithAimFix(const XrQuaternionf& hand) {
 
 static XrQuaternionf AimOrientation() { return WithAimFix(g_aim_pose.orientation); }
 
-// TEMPORARY tuning: adb shell setprop debug.black.aimfix "<pitch> <yaw>" overrides the table live; "" lets it be
-static bool g_aim_debug = false;
-static void ReadAimDebug() {
-    static int tick = 0;
-    if (++tick % 36) return;
-    char v[PROP_VALUE_MAX] = {};
-    __system_property_get("debug.black.aimfix", v);
-    float p = 0, y = 0;
-    bool on = std::sscanf(v, "%f %f", &p, &y) == 2;
-    if (on && (!g_aim_debug || p != g_aim_fix[0].load() || y != g_aim_fix[1].load())) {
-        g_aim_fix[0].store(p);
-        g_aim_fix[1].store(y);
-        LOGR("xr: aim fix (debug) pitch %.2f yaw %.2f", p, y);
-    }
-    g_aim_debug = on;
-}
-
 void SetAimFix(float pitch, float yaw) {
-    if (g_aim_debug) return;
     g_aim_fix[0].store(pitch, std::memory_order_relaxed);
     g_aim_fix[1].store(yaw, std::memory_order_relaxed);
 }
@@ -655,7 +636,6 @@ bool StereoFrame() { return g_stereo && g_frame.kind == Frame::kEye; }
 
 bool Aim(float& yaw, float& pitch) {
     if (!g_in_play || !g_head || !g_hand_space) return false;
-    ReadAimDebug();
     XrTime t = g_latest_time.load();
     if (!t) return false;
     // where the head and the hand will be as the frame is seen: some frames on, as the game's frame waits its turn
