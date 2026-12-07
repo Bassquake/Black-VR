@@ -314,6 +314,14 @@ bool AskOtherRelease(const fs::path& name, const std::string& sha) {
         LOGR("Game: another release, started without asking as the player chose");
         return true;
     }
+#ifdef BLACK_VR
+    // the headset can't show the question (nothing draws before OpenXR starts), so it would wait behind the spinner
+    // forever: quit instead. other_releases.txt still starts it, for whoever wants to try
+    LOGE("Game: %s is a different release of the game than this build was made from (USA, or Europe converted), "
+         "so it isn't started. Use a USA or Europe copy, or add the sha1 %s to %s to try it anyway",
+         name.filename().string().c_str(), sha.c_str(), AllowedFile().string().c_str());
+    return false;
+#endif
     std::string text = name.filename().string() +
                        " is a different release of the game than this build was made from, and will most likely "
                        "crash.\n\nStart it anyway?";

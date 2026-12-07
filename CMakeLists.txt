@@ -44,17 +44,14 @@ foreach(i RANGE ${last})
 endforeach()
 file(SHA1 ${XBE} xbe_sha1)
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/image_sha1.cpp CONTENT "extern const char kImageSha1[] = \"${xbe_sha1}\";\n")
-# the build's version for the log: the commit when the project is in git, else unknown
-set(BUILD_COMMIT "unknown")
+# the build's version for the log: the commit when the project is in git, else unknown; written at every build
+# (cmake/build_info.cmake), not just at configure, which a gradle build seldom reruns
 find_package(Git QUIET)
-if(GIT_EXECUTABLE)
-    execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD WORKING_DIRECTORY ${REPO}
-                    OUTPUT_VARIABLE head OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE failed)
-    if(NOT failed AND head)
-        set(BUILD_COMMIT ${head})
-    endif()
-endif()
-file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/build_info.h CONTENT "#define BLACK_COMMIT \"${BUILD_COMMIT}\"\n")
+add_custom_target(build_info
+    COMMAND ${CMAKE_COMMAND} -DREPO=${REPO} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/build_info.h "-DGIT=${GIT_EXECUTABLE}"
+            -P ${REPO}/cmake/build_info.cmake
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/build_info.h
+    VERBATIM)
 
 # dependencies: SDL3 from the checkout Gradle makes (its Java side goes into the APK), the rest fetched
 set(SDL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/SDL)
@@ -97,6 +94,7 @@ add_library(main SHARED ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCE
 target_include_directories(main PRIVATE ${NATIVE}/compat ${SDK}/harness/compat ${NATIVE} ${GAME} ${SDK}/runtime ${GEN}
                            ${CMAKE_CURRENT_BINARY_DIR} ${glslang_SOURCE_DIR})
 target_include_directories(main SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+add_dependencies(main build_info)
 # x86 chars are signed, as the game's code and the runtime were written for
 target_compile_options(main PRIVATE -fno-strict-aliasing -fsigned-char)
 set(HOST_SOURCES ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCES})

@@ -10,6 +10,8 @@
 
     <application>
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest2|questpro|quest3|quest3s" />
+        <!-- Pico: starts the app immersive rather than in a 2D window; Quest ignores it -->
+        <meta-data android:name="pvr.app.type" android:value="vr" />
 
         <activity
             android:name=".BlackActivity"

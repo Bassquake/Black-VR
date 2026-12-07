@@ -63,6 +63,7 @@ bool g_drawn = false;     // the screen's image holds a frame: until then no lay
 XrTime g_display_time = 0;
 XrDuration g_period = 13'888'889;  // 72 Hz, until the runtime says
 bool g_refresh_ext = false;         // XR_FB_display_refresh_rate
+bool g_pico_ext = false;            // XR_BD_controller_interaction: Pico's controllers
 std::vector<float> g_rates;         // the display's refresh rates
 float g_rate_asked = 0;             // the rate last asked for (ApplyRefresh)
 std::atomic<XrTime> g_latest_time{0};  // g_display_time for the game thread
@@ -210,7 +211,9 @@ bool CreateXrInstance() {
     xrEnumerateInstanceExtensionProperties(nullptr, count, &count, have.data());
     for (const XrExtensionProperties& e : have)
         if (std::strcmp(e.extensionName, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME) == 0) g_refresh_ext = true;
+        else if (std::strcmp(e.extensionName, XR_BD_CONTROLLER_INTERACTION_EXTENSION_NAME) == 0) g_pico_ext = true;
     if (g_refresh_ext) exts.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+    if (g_pico_ext) exts.push_back(XR_BD_CONTROLLER_INTERACTION_EXTENSION_NAME);
     XrInstanceCreateInfoAndroidKHR ai{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     ai.applicationVM = vm;
     ai.applicationActivity = activity;
@@ -293,11 +296,25 @@ bool CreateActions() {
     bindings.push_back({g_haptic, Path("/user/hand/left/output/haptic")});
     bindings.push_back({g_haptic, Path("/user/hand/right/output/haptic")});
 
-    XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-    sb.interactionProfile = Path("/interaction_profiles/oculus/touch_controller");
-    sb.countSuggestedBindings = uint32_t(bindings.size());
-    sb.suggestedBindings = bindings.data();
-    return Check(xrSuggestInteractionProfileBindings(g_instance, &sb), "xrSuggestInteractionProfileBindings");
+    // Touch, and on Pico its own controllers: the same buttons on the same paths (a/b right, x/y and menu left).
+    // pico4s (Pico 4 Ultra) is in the extension's version 2 only, so a refusal of one profile isn't fatal
+    std::vector<const char*> profiles = {"/interaction_profiles/oculus/touch_controller"};
+    if (g_pico_ext)
+        profiles.insert(profiles.end(), {"/interaction_profiles/bytedance/pico4_controller",
+                                         "/interaction_profiles/bytedance/pico4s_controller",
+                                         "/interaction_profiles/bytedance/pico_neo3_controller"});
+    bool any = false;
+    for (const char* profile : profiles) {
+        XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        sb.interactionProfile = Path(profile);
+        sb.countSuggestedBindings = uint32_t(bindings.size());
+        sb.suggestedBindings = bindings.data();
+        XrResult r = xrSuggestInteractionProfileBindings(g_instance, &sb);
+        if (XR_SUCCEEDED(r)) any = true;
+        else LOGR("XR: %s not taken (%d)", profile, int(r));
+    }
+    if (!any) LOGE("xr: the runtime took no controller bindings");
+    return any;
 }
 
 bool CreateScreen() {
