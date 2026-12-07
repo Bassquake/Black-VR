@@ -84,9 +84,10 @@ bool InPlay();
 // controller takes them for its camera, where the head will be as the frame is seen (the right hand is located with
 // it, for HandDirection and GunWorld); false out of play. Render thread, in order with the frame's draws
 // (gpu::RecordHead): the yaw and pitch that frame's game camera was made with, so the eyes and the gun are drawn
-// relative to it; on false the eyes take the whole head pose
+// relative to it; on false the eyes take the whole head pose. body: the stick's turns that camera has (degrees, left
+// positive), so an eye drawn frames ago is shown turned with the world since
 bool Aim(float& yaw, float& pitch);
-void DrawnHead(bool on, float yaw, float pitch);
+void DrawnHead(bool on, float yaw, float pitch, float body);
 // render thread, in order with the draws (gpu::RecordGun): the first person models (gun, arms, muzzle) are drawn.
 // GunMatrix: for them, in the game camera's space (Direct3D row vectors), from where the game holds the gun to the
 // hand; false for any other draw

@@ -29,7 +29,7 @@ void Aimbot(X86Context& ctx);  // esp.cpp
 }
 
 namespace gpu {
-void RecordHead(bool on, float yaw, float pitch);  // d3d/render_thread.cpp
+void RecordHead(bool on, float yaw, float pitch, float body);  // d3d/render_thread.cpp
 }
 
 // degrees a count at sensitivity 1
@@ -51,6 +51,7 @@ struct HeadState {
     float yaw = 0;                        // the hand's, last added
     float written = 0;                    // the pitch set, which the game clamps after
     float low = -89.0f, high = 89.0f;     // the game's clamp, as learned from what it left of a write
+    float body = 0;                       // the stick's turns so far (degrees, left positive), for the eyes
 };
 HeadState g_head;
 uint32_t g_controller = 0;  // the player's controller, as the look update last had it
@@ -64,7 +65,7 @@ float AimHeadYaw() { return g_head.yaw; }
 void HeadAim(X86Context& ctx) {
     float hy, hp;
     if (!xr::Aim(hy, hp)) {
-        if (g_head.on) gpu::RecordHead(false, 0, 0);
+        if (g_head.on) gpu::RecordHead(false, 0, 0, 0);
         g_head.on = false;
         return;
     }
@@ -81,12 +82,14 @@ void HeadAim(X86Context& ctx) {
         }
         yaw += std::remainder(hy - g_head.yaw, 360.0f);
     }
-    yaw = std::remainder(yaw + xr::TakeSnap(), 360.0f);
+    float snap = xr::TakeSnap();
+    yaw = std::remainder(yaw + snap, 360.0f);
+    g_head.body = std::remainder(g_head.body + snap, 360.0f);
     g_head.yaw = hy;
     pitch = std::clamp(hp, g_head.low, g_head.high);
     g_head.written = pitch;
     g_head.on = true;
-    gpu::RecordHead(true, hy, pitch);
+    gpu::RecordHead(true, hy, pitch, g_head.body);
     xr::AimUsed(hy, pitch);
 }
 

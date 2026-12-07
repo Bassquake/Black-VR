@@ -88,6 +88,7 @@ constexpr int kGripPulse = 4;
 bool g_grip_was_held = false, g_grip_switched = false;
 int g_grip_pulse = 0;
 std::atomic<float> g_used_yaw{0}, g_used_pitch{0};
+float g_used_body = 0;  // the stick's turns the frame's camera has, radians, left positive (DrawnHead)
 
 // hand aim: the right controller's aim space, its pose as the eye being drawn sees it (g_draw's time), and on the
 // render thread whether the draws are the first person models (GunPass)
@@ -124,6 +125,10 @@ int g_eye = 1;
 XrView g_draw{XR_TYPE_VIEW};
 XrView g_shown[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
 bool g_eye_ready[2] = {};
+// the stick's turns each eye's image was drawn with: the older eye is shown turned by what the body turned since,
+// else with a smooth turn the eyes see the world a few degrees apart, which the compositor (head only) can't mend
+float g_shown_body[2] = {};
+int g_last_eye = 0;
 std::atomic<bool> g_in_play{false};  // as the last frame found it, for the game thread
 
 // the screen: metres wide, its centre this far ahead of where the head was at the start (or the last recentre),
@@ -659,8 +664,9 @@ bool Aim(float& yaw, float& pitch) {
     return true;
 }
 
-void DrawnHead(bool on, float yaw, float pitch) {
+void DrawnHead(bool on, float yaw, float pitch, float body) {
     constexpr float kRad = 0.017453293f;
+    g_used_body = on ? body * kRad : 0;
     g_used_yaw = yaw * kRad;
     g_used_pitch = -pitch * kRad;
     g_used_on = on;
@@ -1177,6 +1183,8 @@ void EndFrame() {
         g_acquired = XR_NULL_HANDLE;
         if (g_frame.kind == Frame::kEye) {
             g_shown[g_frame.eye] = g_draw;
+            g_shown_body[g_frame.eye] = g_used_body;
+            g_last_eye = g_frame.eye;
             g_eye_ready[g_frame.eye] = true;
         } else {
             g_drawn = true;
@@ -1187,6 +1195,17 @@ void EndFrame() {
                                               {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
     for (int e = 0; e < 2; e++) {
         pv[e].pose = g_shown[e].pose;
+        // a body turned left since this eye was drawn leaves its world to the right: the image as if seen that much
+        // further right, about the newest eye (near enough the head)
+        float turn = std::remainder(g_shown_body[e] - g_shown_body[g_last_eye], 6.2831853f);
+        if (e != g_last_eye && turn != 0) {
+            XrQuaternionf q{0, std::sin(turn * 0.5f), 0, std::cos(turn * 0.5f)};
+            const XrVector3f& at = g_shown[g_last_eye].pose.position;
+            XrVector3f rel = {pv[e].pose.position.x - at.x, pv[e].pose.position.y - at.y, pv[e].pose.position.z - at.z};
+            rel = QRotate(q, rel);
+            pv[e].pose.position = {at.x + rel.x, at.y + rel.y, at.z + rel.z};
+            pv[e].pose.orientation = QMul(q, pv[e].pose.orientation);
+        }
         pv[e].fov = g_shown[e].fov;
         pv[e].subImage.swapchain = g_eye_chain[e];
         pv[e].subImage.imageRect = {{0, 0}, {int32_t(g_eye_extent.width), int32_t(g_eye_extent.height)}};
@@ -1371,7 +1390,7 @@ bool DrawnBases(float (*)[3], float (*)[3]) { return false; }
 bool HandAngles(float&, float&) { return false; }
 bool HandBasis(float (*)[3]) { return false; }
 bool HandOnHead(float (*)[3]) { return false; }
-void DrawnHead(bool, float, float) {}
+void DrawnHead(bool, float, float, float) {}
 float TakeSnap() { return 0; }
 bool UiPad(input::Pad&) { return false; }
 bool InPlay() { return false; }

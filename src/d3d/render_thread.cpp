@@ -482,7 +482,7 @@ private:
             case Op::Gamma: inner_->SetGamma(data); break;
             case Op::ClearReport: inner_->ClearReport(); break;
             case Op::GetReport: inner_->GetReport(c.a); break;
-            case Op::Head: xr::DrawnHead(c.a != 0, c.f, std::bit_cast<float>(c.b)); break;
+            case Op::Head: xr::DrawnHead(c.a != 0, c.f, std::bit_cast<float>(c.b), std::bit_cast<float>(c.c)); break;
             case Op::Gun: xr::GunPass(c.a != 0); break;
         }
     }
@@ -490,16 +490,17 @@ private:
   public:
     // the head aim the game camera of the draws after this was made with: in order with them when the title's own
     // thread says so, else as it is (a frame may then be drawn with the next one's)
-    void RecordHead(bool on, float yaw, float pitch) {
+    void RecordHead(bool on, float yaw, float pitch, float body) {
         if (gettid() != title_tid_.load()) {
             LOG_FIRST(1, "render thread: head aim from another thread than the title's draws");
-            xr::DrawnHead(on, yaw, pitch);
+            xr::DrawnHead(on, yaw, pitch, body);
             return;
         }
         Cmd c{Op::Head};
         c.a = on;
         c.f = yaw;
         c.b = std::bit_cast<uint32_t>(pitch);
+        c.c = std::bit_cast<uint32_t>(body);
         cur_->cmds.push_back(c);
     }
     void RecordGun(bool on) {
@@ -556,9 +557,9 @@ private:
 
 }  // namespace
 
-void RecordHead(bool on, float yaw, float pitch) {
-    if (Threaded::g_threaded) Threaded::g_threaded->RecordHead(on, yaw, pitch);
-    else xr::DrawnHead(on, yaw, pitch);
+void RecordHead(bool on, float yaw, float pitch, float body) {
+    if (Threaded::g_threaded) Threaded::g_threaded->RecordHead(on, yaw, pitch, body);
+    else xr::DrawnHead(on, yaw, pitch, body);
 }
 
 void RecordGun(bool on) {
