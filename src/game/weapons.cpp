@@ -943,6 +943,12 @@ const std::map<std::string, std::array<float, 3>> kGunTurns = {
 // and those that sit off to the side of the controller still, moved right (metres), as tried in the headset
 const std::map<std::string, float> kGunSides = {{"SNR", 0.04f}, {"SN5", 0.04f}};
 
+// and how far each gun's drawn barrel points off the controller's ahead (degrees: pitch up, yaw right), as tried in
+// the headset: the shots and the crosshair are turned onto it
+const std::map<std::string, std::array<float, 2>> kAimFixes = {
+    {"PST", {0, -0.8f}}, {"PS5", {0, -0.8f}}, {"AK1", {0, 3.5f}}, {"AK5", {0, 3.5f}},
+};
+
 // held in one hand only: the other hand's grip does not take the barrel. Pistol, Glock, magnum, MAC-10 (and the
 // suppressed ones)
 const std::set<std::string> kOneHanded = {"PST", "PS5", "GK1", "GK5", "MGN", "MG5", "SM3", "MC5"};
@@ -963,6 +969,9 @@ void GunBack(const Level& l) {
     auto turn = kGunTurns.find(code);
     if (turn == kGunTurns.end()) xr::SetGunTurn(0, 0, 0);
     else xr::SetGunTurn(turn->second[0], turn->second[1], turn->second[2]);
+    auto fix = kAimFixes.find(code);
+    if (fix == kAimFixes.end()) xr::SetAimFix(0, 0);
+    else xr::SetAimFix(fix->second[0], fix->second[1]);
     xr::SetGripFires(code == "BNS");
     xr::SetTwoHanded(!kOneHanded.count(code));
     LOGR("xr: weapon in hand %s: the hand %.2f m back", code.empty() ? "none" : code.c_str(), back);

@@ -9,6 +9,7 @@
 #ifdef BLACK_VR
 
 #include <jni.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
 #define XR_USE_PLATFORM_ANDROID
@@ -112,6 +113,7 @@ std::atomic<float> g_gun_side{0.0f};  // SetGunSide                    // SetGun
 std::atomic<bool> g_grip_fires{false};  // SetGripFires: the right grip's tap is the left trigger  // SetGunBack: the grip that much nearer the camera
 // the game thread's: the hand where Aim found it, and the turn the game camera took from it (AimUsed)
 XrPosef g_aim_pose{};
+std::atomic<float> g_aim_fix[2] = {0.0f, 0.0f};  // SetAimFix: pitch up, yaw right, degrees
 XrQuaternionf g_aim_head{0, 0, 0, 1};  // the head's whole turn (roll too) where Aim found it: the HUD's panel's
 bool g_aim_ok = false;
 float g_aim_used[2] = {};  // yaw, pitch: radians, OpenXR's
@@ -608,12 +610,52 @@ void PoseMatrix(const XrPosef& pose, bool left_handed, float m[16]) {
 
 }  // namespace
 
+// where the shots and the crosshair point: the hand's aim turned by the gun's SetAimFix, so they follow its drawn
+// barrel, which the game's model holds at a slight angle to the controller's ahead. Not the gun itself (GunWorld,
+// HandCamera): it stays as placed
+static XrQuaternionf WithAimFix(const XrQuaternionf& hand) {
+    float pitch = g_aim_fix[0].load(std::memory_order_relaxed), yaw = g_aim_fix[1].load(std::memory_order_relaxed);
+    if (pitch == 0 && yaw == 0) return hand;
+    // in the left hand mirrored, as the gun's turn is; in the hand's own axes yaw right is about its up, negative
+    float across = GunHand() == 0 ? -1.0f : 1.0f;
+    const float k = 3.14159265f / 360;
+    float hy = -yaw * across * k, hp = pitch * k;
+    XrQuaternionf qy{0, std::sin(hy), 0, std::cos(hy)}, qx{std::sin(hp), 0, 0, std::cos(hp)};
+    return QMul(hand, QMul(qy, qx));
+}
+
+static XrQuaternionf AimOrientation() { return WithAimFix(g_aim_pose.orientation); }
+
+// TEMPORARY tuning: adb shell setprop debug.black.aimfix "<pitch> <yaw>" overrides the table live; "" lets it be
+static bool g_aim_debug = false;
+static void ReadAimDebug() {
+    static int tick = 0;
+    if (++tick % 36) return;
+    char v[PROP_VALUE_MAX] = {};
+    __system_property_get("debug.black.aimfix", v);
+    float p = 0, y = 0;
+    bool on = std::sscanf(v, "%f %f", &p, &y) == 2;
+    if (on && (!g_aim_debug || p != g_aim_fix[0].load() || y != g_aim_fix[1].load())) {
+        g_aim_fix[0].store(p);
+        g_aim_fix[1].store(y);
+        LOGR("xr: aim fix (debug) pitch %.2f yaw %.2f", p, y);
+    }
+    g_aim_debug = on;
+}
+
+void SetAimFix(float pitch, float yaw) {
+    if (g_aim_debug) return;
+    g_aim_fix[0].store(pitch, std::memory_order_relaxed);
+    g_aim_fix[1].store(yaw, std::memory_order_relaxed);
+}
+
 bool InPlay() { return g_in_play; }
 
 bool StereoFrame() { return g_stereo && g_frame.kind == Frame::kEye; }
 
 bool Aim(float& yaw, float& pitch) {
     if (!g_in_play || !g_head || !g_hand_space) return false;
+    ReadAimDebug();
     XrTime t = g_latest_time.load();
     if (!t) return false;
     // where the head and the hand will be as the frame is seen: some frames on, as the game's frame waits its turn
@@ -660,7 +702,7 @@ void AimUsed(float yaw, float pitch) {
 
 bool HandAngles(float& yaw, float& pitch) {
     if (!g_in_play || !g_aim_ok) return false;
-    XrVector3f f = QRotate(g_aim_pose.orientation, {0, 0, -1});
+    XrVector3f f = QRotate(AimOrientation(), {0, 0, -1});
     constexpr float kDeg = 57.29578f;
     yaw = std::atan2(-f.x, -f.z) * kDeg;
     pitch = -std::asin(std::clamp(f.y, -1.0f, 1.0f)) * kDeg;
@@ -670,7 +712,9 @@ bool HandAngles(float& yaw, float& pitch) {
 bool HandBasis(float rows[3][3]) {
     if (!g_in_play || !g_aim_ok) return false;
     // the hand's axes in the camera's space, Direct3D's (x right, y up, z ahead): OpenXR's z turned about
-    XrPosef rel = RelativeTo(g_aim_pose, g_aim_used[0], g_aim_used[1]);
+    XrPosef aim = g_aim_pose;
+    aim.orientation = AimOrientation();
+    XrPosef rel = RelativeTo(aim, g_aim_used[0], g_aim_used[1]);
     const XrVector3f axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, -1}};
     for (int r = 0; r < 3; r++) {
         XrVector3f v = QRotate(rel.orientation, axes[r]);
@@ -685,7 +729,7 @@ bool HandOnHead(float rows[3][3]) {
     if (!g_in_play || !g_aim_ok) return false;
     // the panel turns with the whole head, its roll and all, not the game camera's yaw and pitch
     XrQuaternionf inv{-g_aim_head.x, -g_aim_head.y, -g_aim_head.z, g_aim_head.w};
-    XrQuaternionf rel = QMul(inv, g_aim_pose.orientation);
+    XrQuaternionf rel = QMul(inv, AimOrientation());
     const XrVector3f axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, -1}};
     for (int r = 0; r < 3; r++) {
         XrVector3f v = QRotate(rel, axes[r]);
@@ -767,6 +811,31 @@ void SetAimZoom(float game_zoom) {
 
 float EyeZoom() { return g_eye_zoom.load(std::memory_order_relaxed); }
 
+// the vulkan thread: the zoom EyeCamera last drew with and the eye's NDC it spread from (Unzoom)
+float g_zoom_drawn = 1;
+float g_zoom_at[2] = {0, 0};
+
+// where the drawn gun's aim (with its fix) falls in this eye's image, NDC (x right, y up); the centre if not ahead
+static void AimInEye(float l, float r, float u, float dn, float& cx, float& cy) {
+    if (!g_draw_hand_ok) return;
+    XrQuaternionf eye = RelativeToCamera(g_draw.pose).orientation;
+    XrVector3f ahead = QRotate(WithAimFix(RelativeToCamera(g_draw_hand).orientation), {0, 0, -1});
+    XrVector3f d = QRotate({-eye.x, -eye.y, -eye.z, eye.w}, ahead);
+    if (d.z > -0.1f) return;
+    float tx = d.x / -d.z, ty = d.y / -d.z;
+    cx = std::clamp((2 * tx - (r + l)) / (r - l), -1.0f, 1.0f);
+    cy = std::clamp((2 * ty - (u + dn)) / (u - dn), -1.0f, 1.0f);
+}
+
+void Unzoom(float proj[16]) {
+    float z = g_zoom_drawn, hand = proj[11];
+    if (z == 1) return;
+    proj[0] /= z;
+    proj[5] /= z;
+    proj[8] = (proj[8] - hand * (1 - z) * g_zoom_at[0]) / z;
+    proj[9] = (proj[9] - hand * (1 - z) * g_zoom_at[1]) / z;
+}
+
 bool EyeCamera(const float* p, float eye[16], float proj[16]) {
     // a perspective projection, either hand: w is z (left) or -z (right)
     float hand = p[11];
@@ -788,11 +857,18 @@ bool EyeCamera(const float* p, float eye[16], float proj[16]) {
     std::memset(proj, 0, 16 * sizeof(float));
     // the aim's zoom: the same image over a narrower view (the off-centre terms are ratios, unchanged)
     float zoom = EyeZoom();
+    float cx = 0, cy = 0;
+    if (zoom != 1) AimInEye(l, r, u, dn, cx, cy);
+    g_zoom_drawn = zoom;
+    g_zoom_at[0] = cx;
+    g_zoom_at[1] = cy;
     proj[0] = zoom * 2 / (r - l);
     proj[5] = zoom * 2 / (u - dn);
-    // the off-centre terms take w's sign: x' = x * 2 / (r - l) - w * (r + l) / (r - l)
-    proj[8] = hand * -(r + l) / (r - l);
-    proj[9] = hand * -(u + dn) / (u - dn);
+    // the off-centre terms take w's sign: x' = x * 2 / (r - l) - w * (r + l) / (r - l). The zoom spreads the image
+    // from where the gun points (cx, cy, the eye's NDC), which stays put: the crosshair stays on the barrel, which
+    // is not zoomed. ndc' = zoom ndc + (1 - zoom) c
+    proj[8] = hand * (zoom * -(r + l) / (r - l) + (1 - zoom) * cx);
+    proj[9] = hand * (zoom * -(u + dn) / (u - dn) + (1 - zoom) * cy);
     proj[10] = left ? f / (f - n) : f / (n - f);
     proj[11] = hand;
     proj[14] = left ? -n * f / (f - n) : n * f / (n - f);
@@ -1293,6 +1369,7 @@ Frame BeginFrame() { return {}; }
 void EndFrame() {}
 bool StereoFrame() { return false; }
 bool EyeCamera(const float*, float*, float*) { return false; }
+void Unzoom(float*) {}
 void SetAimZoom(float) {}
 float EyeZoom() { return 1; }
 bool EyeTangents(float&, float&, float&, float&) { return false; }
@@ -1301,6 +1378,7 @@ void GunPass(bool) {}
 bool GunMatrix(bool, float*) { return false; }
 void SetGunBack(float) {}
 void SetGunTurn(float, float, float) {}
+void SetAimFix(float, float) {}
 void SetGunRest(float) {}
 void SetGunSide(float) {}
 bool GunTurned() { return false; }

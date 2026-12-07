@@ -931,6 +931,30 @@ void DrawRows(int page) {
     DrawList(kControllerRows, std::size(kControllerRows));
 }
 
+// a row of buttons side by side: the dpad's left and right move along it, which Touch has not (its sticks come as
+// the sticks', native/ui.cpp); either stick does it too. Each button calls Step after it, with its index in a row of
+// count; the next frame focuses the one it moved to (g_move_to)
+int g_move_to = -1;
+const char* g_move_row = nullptr;
+
+void FocusIfMovedTo(const char* row, int i) {
+    if (g_move_row == row && g_move_to == i) {
+        ImGui::SetKeyboardFocusHere();
+        g_move_to = -1;
+        g_move_row = nullptr;
+    }
+}
+
+void Step(const char* row, int i, int count, int columns) {
+    if (!ImGui::IsItemFocused()) return;
+    bool left = ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft) || ImGui::IsKeyPressed(ImGuiKey_GamepadRStickLeft);
+    bool right = ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight) || ImGui::IsKeyPressed(ImGuiKey_GamepadRStickRight);
+    int to = -1;
+    if (left && i % columns > 0) to = i - 1;
+    if (right && (i + 1) % columns > 0 && i + 1 < count) to = i + 1;
+    if (to >= 0) g_move_to = to, g_move_row = row;
+}
+
 // under the cheats, the level's weapons as buttons (weapons.cpp: any weapon in any level); the one given goes in the
 // slot not in hand and the game switches to it
 void DrawWeapons() {
@@ -950,14 +974,20 @@ void DrawWeapons() {
         if (i % kColumns) ImGui::SameLine();
         ImGui::PushID(c.type);
         if (c.held) ImGui::PushStyleColor(ImGuiCol_Text, kHeading);  // in one of the two slots now
+        FocusIfMovedTo("weapons", int(i));
         if (ImGui::Button(c.label.c_str(), ImVec2(w, 0))) weapons::Give(c.type);
+        Step("weapons", int(i), int(v.choices.size()), kColumns);
         if (c.held) ImGui::PopStyleColor();
         ImGui::PopID();
     }
     Section("SUPPLIES");
+    FocusIfMovedTo("supplies", 0);
     if (ImGui::Button(Ui("FILL AMMUNITION").c_str(), ImVec2(w, 0))) weapons::FillAmmo();
+    Step("supplies", 0, 2, 2);
     ImGui::SameLine();
+    FocusIfMovedTo("supplies", 1);
     if (ImGui::Button(Ui("FILL MEDKITS").c_str(), ImVec2(w, 0))) weapons::FillMedkits();
+    Step("supplies", 1, 2, 2);
     if (!v.status.empty()) {
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, kDim);

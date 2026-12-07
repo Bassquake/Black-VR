@@ -3297,9 +3297,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                     MatMul(t0, gun, t1);
                     std::memcpy(t0, t1, sizeof(t0));
                     // the gun keeps its size on the hand through the aim's zoom
-                    float zoom = xr::EyeZoom();
-                    eye_proj[0] /= zoom;
-                    eye_proj[5] /= zoom;
+                    xr::Unzoom(eye_proj);
                     gun_draws_++;
                     // every few seconds, one frame's first person draws: what tells the arms from the guns
                     TextureDesc td;

@@ -67,9 +67,11 @@ void EndFrame();
 bool StereoFrame();
 bool EyeCamera(const float* projection, float eye[16], float eye_projection[16]);
 // the aim's zoom in the headset: game thread, the game's (1 from the hip, its sights' or scope's aimed in), of which
-// the eyes take a share (EyeZoom, any thread: 1 none); EyeCamera's projection narrows by it, the gun's draws undo it
+// the eyes take a share (EyeZoom, any thread: 1 none); EyeCamera's projection narrows by it about where the gun
+// points, so the crosshair stays on the barrel; the gun's draws undo it (Unzoom, vulkan thread, on EyeCamera's last)
 void SetAimZoom(float game_zoom);
 float EyeZoom();
+void Unzoom(float eye_projection[16]);
 // the eye's field of view as tangents (left and down negative), for what is shown at infinity ahead: the HUD
 bool EyeTangents(float& left, float& right, float& up, float& down);
 // the HUD's panel at infinity ahead: kHudTan wide each side (about 48 degrees across), the game's 4:3
@@ -100,6 +102,9 @@ void SetGunTurn(float pitch, float yaw, float roll);
 // clips (fire, reload) hold the gun straight
 void SetGunRest(float share);
 bool GunTurned();  // any thread: the gun in hand has a turn (SetGunTurn)
+// game thread: the shots and the crosshair turned that much from the controller's ahead (degrees: pitch up, yaw
+// right) onto the gun's drawn barrel, which the game's model holds at a slight angle; the gun itself is not moved
+void SetAimFix(float pitch, float yaw);
 // game thread: the gun in hand that much further right on the hand (metres), past every gun's kGunSide
 void SetGunSide(float metres);
 // game thread: the gun in hand has a launcher under it, which the right grip's tap fires (the left trigger)
