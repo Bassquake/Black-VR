@@ -44,6 +44,10 @@ Using the unofficial android port of Black from [RanggaCasper](https://github.co
 
 Settings, saves and logs are in `Android/data/com.bassquake.black.vr/files` on the headset.
 
+> [!CAUTION]
+> Issues:
+> - Walther 2000 weapon has no crosshair and fires wildly off target and its reticle zoom isnt right yet.
+
 > [!WARNING]
 > Uninstalling Black VR deletes that whole folder: your saves, and the game copy too. Copy them to your PC first if you want to keep them. Installing an update over the top keeps them.
 
