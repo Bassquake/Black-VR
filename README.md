@@ -40,6 +40,7 @@ Using the unofficial android port of Black from [RanggaCasper](https://github.co
 
 **5. Play**
 - Open **Black VR** again from **Unknown Sources**. It finds the game and starts.
+- To switch weapons, **Hold Right Grip and up/down on thumbsticks**.
 
 Settings, saves and logs are in `Android/data/com.bassquake.black.vr/files` on the headset.
 
