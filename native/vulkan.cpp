@@ -560,6 +560,7 @@ struct PsoKey {
     int32_t zbias;
     float zslope;
     uint32_t rtfmt;
+    uint32_t hud;  // into the headset's HUD layer: its alpha kept as coverage (EnsurePipeline)
 };
 
 struct BlitOptions {
@@ -767,14 +768,20 @@ std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh
         std::string src = VertexProgram(*s.vs, a.regs, a.decode);
         // the headset: the game's own vertex shaders keep their maths, and their clip space position takes the
         // eye's change after it (wvp, unused by them: identity but for the scene's perspective draws in stereo).
-        // ext.x < 0: every vertex takes wvp; else w of 1 (drawn in screen space) takes the HUD's panel when
-        // ext.x > 0 (ext: x y scale, z w offset), or nothing; see Draw
+        // ext.x -1: every vertex takes wvp; else w of 1 (drawn in screen space) takes the HUD's panel when
+        // ext.x > 0 (ext: x y scale, z w offset), or nothing. The HUD's own layer splits a draw in two: ext.x -2
+        // the eye's (w of 1 not drawn), ext.x 8 + scale the HUD's (only w of 1, onto the panel); see Draw
         if (xr::kEnabled) {
             const std::string from = "    o.pos = q;\n";
             if (size_t at = src.find(from); at != std::string::npos)
                 src.replace(at, from.size(),
-                            "    float4 hud = float4(q.x * ext.x + q.w * ext.z, q.y * ext.y + q.w * ext.w, q.z, q.w);\n"
-                            "    o.pos = ext.x < 0 || abs(q.w - 1) > 1e-4 ? mul(q, wvp) : (ext.x > 0 ? hud : q);\n");
+                            "    bool flat = abs(q.w - 1) <= 1e-4;\n"
+                            "    float hs = ext.x >= 8 ? ext.x - 8 : ext.x;\n"
+                            "    float4 hud = float4(q.x * hs + q.w * ext.z, q.y * ext.y + q.w * ext.w, q.z, q.w);\n"
+                            "    float4 gone = float4(2, 2, 2, 1);\n"
+                            "    if (ext.x >= 8) o.pos = flat ? hud : gone;\n"
+                            "    else if (ext.x < -1.5) o.pos = flat ? gone : mul(q, wvp);\n"
+                            "    else o.pos = ext.x < 0 || !flat ? mul(q, wvp) : (ext.x > 0 ? hud : q);\n");
         }
         return src;
     }
@@ -1192,6 +1199,8 @@ private:
     // present
     bool AcquireImage(uint32_t& index);
     void DrawFrame(Target* t, VkImage image, VkImageView view, VkExtent2D extent, bool fill);
+    Image* HudTarget(bool depth);
+    void DrawHud(VkImage image, VkImageView view);
     void RenderUi();
     void UploadGammaRamp();
     void UploadSkin();
@@ -1256,6 +1265,12 @@ private:
     std::vector<VkImage> eye_images_[2];
     std::vector<VkImageView> eye_views_[2];
     VkExtent2D eye_extent_{};
+    // the HUD's layer (xr::Frame::hud): its draws go into hud_ (its depth hud_depth_), cleared each frame, copied into
+    // the layer's image as the frame is presented
+    std::vector<VkImageView> hud_views_;
+    bool hud_layer_ = false;
+    Image hud_, hud_depth_;
+    uint64_t hud_cleared_ = 0;  // presents_ + 1 of the frame hud_ was last cleared in
     uint32_t scene_gw_ = 0, scene_gh_ = 0, scene_front_ = 0;
     uint64_t stereo_draws_[4] = {};
     uint64_t stereo_frames_ = 0;
@@ -1773,6 +1788,17 @@ bool VulkanBackend::CreateXrScreen() {
             eye_images_[e].push_back(vi.image);
             eye_views_[e].push_back(v);
         }
+    for (uint32_t i = 0; i < xr::HudImageCount(); i++) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = xr::HudImage(i);
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = swap_fmt_;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkImageView v = VK_NULL_HANDLE;
+        VK_CHECK(vkCreateImageView(dev_, &vi, nullptr, &v));
+        hud_views_.push_back(v);
+    }
+    hud_layer_ = !hud_views_.empty();
     LOGR("vulkan: headset screen %ux%u, %zu images; eyes %ux%u", swap_extent_.width, swap_extent_.height,
          swap_images_.size(), eye_extent_.width, eye_extent_.height);
     return !swap_images_.empty();
@@ -2555,6 +2581,26 @@ VkPipeline VulkanBackend::EnsurePipeline(const PsoKey& k, VkShaderModule vs, VkS
     ba.dstAlphaBlendFactor = Blend(k.dst, true);
     ba.alphaBlendOp = BlendOp(k.op);
     ba.colorWriteMask = k.wmask;
+    if (k.hud) {
+        // the HUD's layer starts clear and is shown premultiplied over the eyes: its colour blends as the game's
+        // onto black, its alpha is how much of what is behind each draw hides (1 less the colour's dst factor):
+        // all of it opaque, none added (ONE), as alpha says over; a modulate darkens what is there and hides nothing
+        ba.colorWriteMask |= VK_COLOR_COMPONENT_A_BIT;
+        if (k.blend) {
+            bool modulate = k.src == 0x306 || (k.src == 0 && k.dst == 0x300);
+            if (k.dst == 1 || modulate) {
+                ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+                ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            } else if (k.dst == 0) {
+                ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            } else {
+                ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            }
+            ba.alphaBlendOp = VK_BLEND_OP_ADD;
+        }
+    }
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = k.has_rt ? 1 : 0;
     cb.pAttachments = &ba;
@@ -3232,6 +3278,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     const ParkedRounds* rounds = nullptr;  // the headset: a gun's parked rounds
     Reflection reflection = Reflection::kNone;  // the headset
     bool gun_roll = false;  // a gun's reflection takes the hand's roll
+    // the headset's HUD layer: the draw into the eye alone, into the HUD alone, or split between them
+    constexpr int kHudNone = 0, kHudOnly = 1, kHudSplit = 2;
+    int hud_pass = kHudNone;
     FillSurfaceConstants(s, size, c);
     FillFogConstants(s, c);
     FillCombinerConstants(s, c);
@@ -3326,6 +3375,10 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                 // its panel) or a full screen pass (left alone)
                 if (s.rs[kRsZEnable]) {
                     c.ext[0] = -1;
+                } else if (hud_ok && hud_layer_) {
+                    // drawn twice: the eye without its w 1, the HUD's layer with only them
+                    c.ext[0] = -2;
+                    hud_pass = kHudSplit;
                 } else if (hud_ok) {
                     c.ext[0] = hud[0];
                     c.ext[1] = hud[5];
@@ -3336,7 +3389,13 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         }
         // not the camera's: the HUD's own projection (its 3D items) or screen space, all onto the panel
         if (!done && hud_ok) {
-            Transpose(hud, c.wvp);
+            // in the HUD's own layer the game's screen is the whole image
+            if (hud_layer_) {
+                std::memcpy(c.wvp, kIdentity, sizeof(kIdentity));
+                hud_pass = kHudOnly;
+            } else {
+                Transpose(hud, c.wvp);
+            }
             c.ext[0] = -1;
             done = true;
             hud_draws_++;
@@ -3393,37 +3452,87 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     for (int i = 0; i < 4; i++) samplers[i] = StageSampler(s, i, stages, clamp);
     VkDescriptorSet set = Set(stages.view, samplers);
 
-    // the rendering
-    BeginRender(draw_rt_ ? &draw_rt_->img : nullptr, draw_ds_ ? &draw_ds_->img : nullptr);
-    if (draw_rt_) draw_rt_->drawn = true;
-    if (draw_ds_) draw_ds_->drawn = true;
-    vkCmdBindPipeline(Cb(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-    BindSet(set, vc.off, dc.off);
-    Target& bt = draw_rt_ ? *draw_rt_ : *draw_ds_;
-    float W = float(bt.w), H = float(bt.h);
-    SetViewport(0, 0, W, H);
-    float sx = W / size.w, sy = H / size.h;
-    int32_t x0 = int32_t(s.viewport.x * sx), y0 = int32_t(s.viewport.y * sy);
-    int32_t x1 = int32_t((s.viewport.x + s.viewport.w) * sx), y1 = int32_t((s.viewport.y + s.viewport.h) * sy);
-    if (s.scissor_count) {
-        x0 = std::max(x0, int32_t(s.scissors[0] * sx));
-        y0 = std::max(y0, int32_t(s.scissors[1] * sy));
-        x1 = std::min(x1, int32_t(s.scissors[2] * sx));
-        y1 = std::min(y1, int32_t(s.scissors[3] * sy));
+    // the rendering, into the game's targets or the HUD's layer; the game's viewport and scissor scaled to either
+    auto render = [&](Image* color, Image* depth, VkPipeline p, const Alloc& d) {
+        BeginRender(color, depth);
+        vkCmdBindPipeline(Cb(), VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+        BindSet(set, vc.off, d.off);
+        const Image& bt = color ? *color : *depth;
+        float W = float(bt.w), H = float(bt.h);
+        SetViewport(0, 0, W, H);
+        float sx = W / size.w, sy = H / size.h;
+        int32_t x0 = int32_t(s.viewport.x * sx), y0 = int32_t(s.viewport.y * sy);
+        int32_t x1 = int32_t((s.viewport.x + s.viewport.w) * sx), y1 = int32_t((s.viewport.y + s.viewport.h) * sy);
+        if (s.scissor_count) {
+            x0 = std::max(x0, int32_t(s.scissors[0] * sx));
+            y0 = std::max(y0, int32_t(s.scissors[1] * sy));
+            x1 = std::min(x1, int32_t(s.scissors[2] * sx));
+            y1 = std::min(y1, int32_t(s.scissors[3] * sy));
+        }
+        SetScissor(std::clamp(x0, 0, int32_t(W)), std::clamp(y0, 0, int32_t(H)), std::clamp(x1, 0, int32_t(W)),
+                   std::clamp(y1, 0, int32_t(H)));
+        float bf[4];
+        Color(SimpleState(s, kMBlendColor), bf);
+        vkCmdSetBlendConstants(Cb(), bf);
+        vkCmdSetStencilReference(Cb(), VK_STENCIL_FACE_FRONT_AND_BACK, SimpleState(s, kMStencilRef) & 0xFF);
+        if (a.buffer_count) vkCmdBindVertexBuffers(Cb(), 0, a.buffer_count, vbufs, voffs);
+        if (a.index_count) {
+            vkCmdBindIndexBuffer(Cb(), ib.buf, ib.off, a.index16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(Cb(), a.index_count, 1, 0, a.base_vertex, 0);
+        } else {
+            vkCmdDraw(Cb(), a.draw_count, 1, 0, 0);
+        }
+    };
+    if (hud_pass != kHudOnly) {
+        if (draw_rt_) draw_rt_->drawn = true;
+        if (draw_ds_) draw_ds_->drawn = true;
+        render(draw_rt_ ? &draw_rt_->img : nullptr, draw_ds_ ? &draw_ds_->img : nullptr, pipe, dc);
     }
-    SetScissor(std::clamp(x0, 0, int32_t(W)), std::clamp(y0, 0, int32_t(H)), std::clamp(x1, 0, int32_t(W)),
-               std::clamp(y1, 0, int32_t(H)));
-    float bf[4];
-    Color(SimpleState(s, kMBlendColor), bf);
-    vkCmdSetBlendConstants(Cb(), bf);
-    vkCmdSetStencilReference(Cb(), VK_STENCIL_FACE_FRONT_AND_BACK, SimpleState(s, kMStencilRef) & 0xFF);
-    if (a.buffer_count) vkCmdBindVertexBuffers(Cb(), 0, a.buffer_count, vbufs, voffs);
-    if (a.index_count) {
-        vkCmdBindIndexBuffer(Cb(), ib.buf, ib.off, a.index16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
-        vkCmdDrawIndexed(Cb(), a.index_count, 1, 0, a.base_vertex, 0);
-    } else {
-        vkCmdDraw(Cb(), a.draw_count, 1, 0, 0);
+    if (hud_pass != kHudNone) {
+        PsoKey hk = k;
+        hk.hud = 1;
+        hk.rtfmt = uint32_t(kBgra);
+        VkPipeline hp = EnsurePipeline(hk, sh.vs, sh.ps);
+        Alloc hdc = dc;
+        if (hud_pass == kHudSplit) {
+            // the w 1 vertices alone, the panel the whole image
+            const float only[4] = {9, 1, 0, 0};
+            std::memcpy(c.ext, only, sizeof(only));
+            hdc = Constants(&c, sizeof(c));
+        }
+        Image* hc = HudTarget(false);
+        Image* hd = draw_ds_ ? HudTarget(true) : nullptr;
+        if (hp && hc) render(hc, hd, hp, hdc);
     }
+}
+
+// the HUD's layer as a target, cleared the first time a frame asks for it
+Image* VulkanBackend::HudTarget(bool depth) {
+    if (!hud_) {
+        constexpr VkImageUsageFlags kUse = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (!CreateImage(hud_, kBgra, xr::kHudWidth, xr::kHudHeight, 1, 1, 1,
+                         kUse | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_VIEW_TYPE_2D) ||
+            !CreateImage(hud_depth_, depth_fmt_, xr::kHudWidth, xr::kHudHeight, 1, 1, 1,
+                         kUse | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_VIEW_TYPE_2D)) {
+            LOGE("vulkan: no HUD layer target");
+            hud_layer_ = false;
+            return nullptr;
+        }
+    }
+    if (hud_cleared_ != presents_ + 1) {
+        hud_cleared_ = presents_ + 1;
+        Transition(hud_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        Transition(hud_depth_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkClearColorValue clear{};
+        VkImageSubresourceRange cr{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(Cb(), hud_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &cr);
+        VkClearDepthStencilValue one{1, 0};
+        VkImageSubresourceRange dr{
+            VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT | (hud_depth_.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0)), 0, 1,
+            0, 1};
+        vkCmdClearDepthStencilImage(Cb(), hud_depth_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &one, 1, &dr);
+    }
+    return depth ? &hud_depth_ : &hud_;
 }
 
 VkRect2D ScaledRect(const Target& t, int x0, int y0, int x1, int y1) {
@@ -3751,6 +3860,75 @@ void VulkanBackend::DrawFrame(Target* t, VkImage image, VkImageView view, VkExte
                          nullptr, 0, nullptr, 1, &b);
 }
 
+// the frame's HUD (transparent if it drew none) into the HUD layer's image, through the gamma ramp as the eyes
+void VulkanBackend::DrawHud(VkImage image, VkImageView view) {
+    Image* src = HudTarget(false);
+    VkPipeline pipe = src ? FullScreenPipeline(kBlitHlsl, "psmain", swap_fmt_, VK_FORMAT_UNDEFINED, false) : VK_NULL_HANDLE;
+    EndRender();
+    VkCommandBuffer cb = Cb();
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = image;
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         0, 0, nullptr, 0, nullptr, 1, &b);
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    Alloc cbuf{};
+    if (pipe) {
+        // uv whole, the ramp when it is set, alpha kept, one tap, colour as it is
+        const float c[8] = {0, 0, 1, 1, gamma_ ? 1.0f : 0.0f, 1, 1, 1};
+        cbuf = Constants(c, sizeof(c));
+        Transition(*src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        Transition(lut_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        const VkImageView views[4] = {src->view, lut_.view, VK_NULL_HANDLE, VK_NULL_HANDLE};
+        const VkSampler samplers[4] = {linear_, point_, point_, point_};
+        set = Set(views, samplers);
+    }
+    const VkExtent2D extent{xr::kHudWidth, xr::kHudHeight};
+    VkClearValue clear{};
+    if (dynamic_) {
+        VkRenderingAttachmentInfoKHR ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR};
+        ca.imageView = view;
+        ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        ca.clearValue = clear;
+        VkRenderingInfoKHR ri{VK_STRUCTURE_TYPE_RENDERING_INFO_KHR};
+        ri.renderArea = {{0, 0}, extent};
+        ri.layerCount = 1;
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachments = &ca;
+        begin_rendering_(cb, &ri);
+    } else {
+        VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        bi.renderPass = Pass(swap_fmt_, VK_FORMAT_UNDEFINED, true);
+        bi.framebuffer = Framebuffer(swap_fmt_, VK_FORMAT_UNDEFINED, view, VK_NULL_HANDLE, extent.width, extent.height);
+        bi.renderArea = {{0, 0}, extent};
+        bi.clearValueCount = 1;
+        bi.pClearValues = &clear;
+        vkCmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+    }
+    if (pipe) {
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+        BindSet(set, cbuf.off, cbuf.off);
+        SetViewport(0, 0, float(extent.width), float(extent.height));
+        SetScissor(0, 0, int32_t(extent.width), int32_t(extent.height));
+        vkCmdDraw(cb, 3, 1, 0, 0);
+    }
+    if (dynamic_)
+        end_rendering_(cb);
+    else
+        vkCmdEndRenderPass(cb);
+    b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    b.dstAccessMask = 0;
+    b.oldLayout = b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // OpenXR takes its images back so
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
+                         nullptr, 0, nullptr, 1, &b);
+}
+
 void VulkanBackend::RenderUi() {
     if (!ui_) return;
     std::lock_guard lock(app::UiLock());
@@ -3879,6 +4057,8 @@ void VulkanBackend::Present(const Surface& front) {
         shown = f.kind != xr::Frame::kNone;
         if (f.kind == xr::Frame::kEye && f.image < eye_views_[f.eye].size())
             DrawFrame(t, eye_images_[f.eye][f.image], eye_views_[f.eye][f.image], eye_extent_, true);
+        if (f.kind == xr::Frame::kEye && f.hud >= 0 && size_t(f.hud) < hud_views_.size())
+            DrawHud(xr::HudImage(uint32_t(f.hud)), hud_views_[size_t(f.hud)]);
         else if (f.kind == xr::Frame::kScreen && f.image < swap_views_.size())
             DrawFrame(t, swap_images_[f.image], swap_views_[f.image], swap_extent_, false);
         if (f.kind == xr::Frame::kEye) LogStereo();

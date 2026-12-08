@@ -57,7 +57,15 @@ struct Frame {
     enum Kind { kNone, kScreen, kEye } kind = kNone;
     int eye = 0;         // kEye: which
     uint32_t image = 0;  // in the screen's or that eye's swapchain
+    int hud = -1;        // kEye: the HUD's swapchain image to draw this frame's HUD into, -1 none
 };
+// in play the HUD is its own layer, not in the eyes' images: the older eye is shown turned with the body (a smooth
+// turn), which a HUD that goes with the head can't be. Its image is the game's 4:3 screen, drawn every frame, shown
+// on the panel ahead (kHudTan) where the newest eye looked. Premultiplied alpha, written as the screen's (ScreenFormat)
+constexpr uint32_t kHudWidth = 1024;
+constexpr uint32_t kHudHeight = 768;
+uint32_t HudImageCount();
+VkImage HudImage(uint32_t i);
 Frame BeginFrame();
 void EndFrame();
 

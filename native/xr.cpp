@@ -53,6 +53,12 @@ std::vector<XrSwapchainImageVulkan2KHR> g_eye_images[2];
 VkExtent2D g_eye_extent{1440, 1584};  // Quest 2's, until the runtime says
 VkExtent2D g_eye_recommended{1440, 1584};
 uint32_t g_eye_percent = 100;
+// the HUD's layer (kHudWidth x kHudHeight): its image held this frame, and whether one has been drawn
+XrSwapchain g_hud_chain = XR_NULL_HANDLE;
+std::vector<XrSwapchainImageVulkan2KHR> g_hud_images;
+bool g_hud_acquired = false;
+bool g_hud_ready = false;
+constexpr float kHudDistance = 10.0f;  // metres: far enough to look at infinity as before, a comfortable focus
 
 XrSessionState g_state = XR_SESSION_STATE_UNKNOWN;
 bool g_running = false;  // between xrBeginSession and xrEndSession
@@ -129,6 +135,8 @@ bool g_eye_ready[2] = {};
 // else with a smooth turn the eyes see the world a few degrees apart, which the compositor (head only) can't mend
 float g_shown_body[2] = {};
 int g_last_eye = 0;
+XrPosef g_draw_mid{{0, 0, 0, 1}, {0, 0, 0}};   // the head (between the eyes) the frame is drawn from
+XrPosef g_shown_mid{{0, 0, 0, 1}, {0, 0, 0}};  // and the newest eye's image was
 std::atomic<bool> g_in_play{false};  // as the last frame found it, for the game thread
 
 // the screen: metres wide, its centre this far ahead of where the head was at the start (or the last recentre),
@@ -393,6 +401,21 @@ bool CreateScreen() {
     }
     LOGR("xr: eyes %ux%u (%u%% of %ux%u), %u images each", g_eye_extent.width, g_eye_extent.height, g_eye_percent,
          g_eye_recommended.width, g_eye_recommended.height, n);
+    // the HUD's: without it the HUD stays in the eyes' images (vulkan.cpp), so its failure is not fatal
+    ci.width = kHudWidth;
+    ci.height = kHudHeight;
+    if (Check(xrCreateSwapchain(g_session, &ci, &g_hud_chain), "xrCreateSwapchain (HUD)")) {
+        xrEnumerateSwapchainImages(g_hud_chain, 0, &n, nullptr);
+        g_hud_images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR});
+        if (!Check(xrEnumerateSwapchainImages(g_hud_chain, n, &n,
+                                              reinterpret_cast<XrSwapchainImageBaseHeader*>(g_hud_images.data())),
+                   "xrEnumerateSwapchainImages (HUD)")) {
+            g_hud_images.clear();
+            xrDestroySwapchain(g_hud_chain);
+            g_hud_chain = XR_NULL_HANDLE;
+        }
+    }
+    LOGR("xr: HUD layer %ux%u, %zu images", kHudWidth, kHudHeight, g_hud_images.size());
     return true;
 }
 
@@ -519,6 +542,11 @@ void PrepareNext() {
     g_stereo = true;
     g_eye ^= 1;
     g_draw = v[g_eye];
+    // the head between the eyes, for the HUD's panel: from either eye it would jump the eyes' distance each frame
+    g_draw_mid.orientation = v[g_eye].pose.orientation;
+    g_draw_mid.position = {(v[0].pose.position.x + v[1].pose.position.x) * 0.5f,
+                           (v[0].pose.position.y + v[1].pose.position.y) * 0.5f,
+                           (v[0].pose.position.z + v[1].pose.position.z) * 0.5f};
     // a controller held still a while stops being tracked: the hand stays where it was last seen, so the gun keeps
     // to it and the game's own first person models (arms, the gun at rest) do not come back
     XrPosef hand;
@@ -1127,6 +1155,8 @@ VkImage EyeImage(int eye, uint32_t i) {
     const auto& im = g_eye_images[eye & 1];
     return i < im.size() ? im[i].image : VK_NULL_HANDLE;
 }
+uint32_t HudImageCount() { return uint32_t(g_hud_images.size()); }
+VkImage HudImage(uint32_t i) { return i < g_hud_images.size() ? g_hud_images[i].image : VK_NULL_HANDLE; }
 
 void RenderSize(uint32_t& w, uint32_t& h) {
     w = g_eye_extent.width;
@@ -1136,6 +1166,7 @@ void RenderSize(uint32_t& w, uint32_t& h) {
 Frame BeginFrame() {
     g_begun = false;
     g_acquired = XR_NULL_HANDLE;
+    g_hud_acquired = false;
     g_frame = {};
     if (!g_session) return g_frame;
     PollEvents();
@@ -1169,6 +1200,15 @@ Frame BeginFrame() {
     g_frame.kind = g_stereo ? Frame::kEye : Frame::kScreen;
     g_frame.eye = g_eye;
     g_frame.image = image;
+    // the HUD's image too; without one this frame the last HUD drawn is shown again
+    if (g_stereo && g_hud_chain && XR_SUCCEEDED(xrAcquireSwapchainImage(g_hud_chain, nullptr, &image))) {
+        if (XR_SUCCEEDED(xrWaitSwapchainImage(g_hud_chain, &wi))) {
+            g_frame.hud = int(image);
+            g_hud_acquired = true;
+        } else {
+            xrReleaseSwapchainImage(g_hud_chain, nullptr);
+        }
+    }
     return g_frame;
 }
 
@@ -1185,10 +1225,16 @@ void EndFrame() {
             g_shown[g_frame.eye] = g_draw;
             g_shown_body[g_frame.eye] = g_used_body;
             g_last_eye = g_frame.eye;
+            g_shown_mid = g_draw_mid;
             g_eye_ready[g_frame.eye] = true;
         } else {
             g_drawn = true;
         }
+    }
+    if (g_hud_acquired) {
+        xrReleaseSwapchainImage(g_hud_chain, nullptr);
+        g_hud_acquired = false;
+        g_hud_ready = true;
     }
     // in play both eyes, each from the pose it was drawn with, once each has been drawn
     XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
@@ -1225,7 +1271,20 @@ void EndFrame() {
     quad.pose.orientation.w = 1;
     quad.pose.position = {0, -kScreenDrop, -kScreenDistance};
     quad.size = {kScreenMetres, kScreenMetres * float(kScreenHeight) / float(kScreenWidth)};
-    const XrCompositionLayerBaseHeader* layers[1];
+    // the HUD over the eyes: the panel ahead as the head was for the newest eye, so the compositor moves it with the
+    // head as it does that eye; drawn every frame, it never takes the older eye's body turn
+    XrCompositionLayerQuad hud{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    hud.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    hud.space = g_local;
+    hud.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    hud.subImage.swapchain = g_hud_chain;
+    hud.subImage.imageRect = {{0, 0}, {int32_t(kHudWidth), int32_t(kHudHeight)}};
+    const XrPosef& seen = g_shown_mid;
+    XrVector3f ahead = QRotate(seen.orientation, {0, 0, -kHudDistance});
+    hud.pose.orientation = seen.orientation;
+    hud.pose.position = {seen.position.x + ahead.x, seen.position.y + ahead.y, seen.position.z + ahead.z};
+    hud.size = {2 * kHudTan * kHudDistance, 2 * kHudTan * 0.75f * kHudDistance};
+    const XrCompositionLayerBaseHeader* layers[2];
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
     ei.displayTime = g_display_time;
     ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -1233,6 +1292,7 @@ void EndFrame() {
     if (eyes) {
         layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj);
         ei.layerCount = 1;
+        if (g_hud_ready) layers[ei.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&hud);
     } else if (!g_stereo && g_drawn) {
         layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&quad);
         ei.layerCount = 1;
@@ -1363,6 +1423,8 @@ void EyeSizes(uint32_t& recommended_w, uint32_t& recommended_h, uint32_t& percen
 }
 uint32_t EyeImageCount(int) { return 0; }
 VkImage EyeImage(int, uint32_t) { return VK_NULL_HANDLE; }
+uint32_t HudImageCount() { return 0; }
+VkImage HudImage(uint32_t) { return VK_NULL_HANDLE; }
 void RenderSize(uint32_t& w, uint32_t& h) { w = h = 0; }
 Frame BeginFrame() { return {}; }
 void EndFrame() {}
