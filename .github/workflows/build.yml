@@ -1,13 +1,13 @@
-# Builds the APK and publishes a release for each v* tag. The recompiler needs default.xbe: ci/default.xbe.enc,
-# decrypted with the XBE_KEY secret.
+# Builds the APK and publishes a release for a v* tag, only when run by hand (Actions > Build > Run workflow, with
+# the tag chosen under "Use workflow from"): releases are built locally, so pushing a tag starts nothing. The
+# recompiler needs default.xbe: ci/default.xbe.enc, decrypted with the XBE_KEY secret.
 #
 # Secrets: XBE_KEY (the passphrase of ci/default.xbe.enc), KEYSTORE_BASE64 (the release .jks in base64),
 # KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD. Without the keystore the APK has a debug signature.
 name: Build
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -74,6 +74,10 @@ jobs:
         id: version
         shell: bash
         run: |
+          # run by hand: from a release's tag, not a branch
+          if [ "$GITHUB_REF_TYPE" != tag ] || [[ "$GITHUB_REF_NAME" != v* ]]; then
+            echo "::error::Run this from a v* tag (Use workflow from > Tags), not $GITHUB_REF_NAME"; exit 1
+          fi
           name="${GITHUB_REF_NAME#v}"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "GRADLE_ARGS=-PversionCode=${{ github.run_number }} -PversionName=$name" >> "$GITHUB_ENV"
