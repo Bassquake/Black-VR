@@ -980,6 +980,7 @@ void GunBack(const Level& l) {
     else xr::SetAimFix(fix->second[0], fix->second[1]);
     xr::SetGripFires(code == "BNS");
     xr::SetTwoHanded(!kOneHanded.count(code));
+    xr::SetScopeGun(code == "SNR" || code == "SN5");
     LOGR("xr: weapon in hand %s: the hand %.2f m back", code.empty() ? "none" : code.c_str(), back);
 }
 

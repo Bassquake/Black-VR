@@ -3899,6 +3899,29 @@ void VulkanBackend::DrawFrame(Target* t, VkImage image, VkImageView view, VkExte
         SetScissor(0, 0, int32_t(w), int32_t(h));
         vkCmdDraw(cb, 3, 1, 0, 0);
     }
+    // the headset, scoped: black around the HUD's panel, which holds the scope's picture in the game's black frame,
+    // out to the edges of sight. A little inside the panel's edge, under its frame, so no seam shows as the head moves
+    float l, r, u, dn;
+    if (fill && xr::Scoped() && xr::EyeTangents(l, r, u, dn)) {
+        constexpr float kInside = 0.97f;
+        float hx = xr::kHudTan * kInside, hy = xr::kHudTan * 0.75f * kInside;
+        auto px = [&](float tx) { return int32_t(std::clamp((tx - l) / (r - l), 0.0f, 1.0f) * w); };
+        auto py = [&](float ty) { return int32_t(std::clamp((u - ty) / (u - dn), 0.0f, 1.0f) * h); };
+        int32_t x0 = px(-hx), x1 = px(hx), y0 = py(hy), y1 = py(-hy);
+        int32_t iw = int32_t(w), ih = int32_t(h);
+        std::vector<VkClearRect> bands;
+        auto band = [&](int32_t x, int32_t y, int32_t bw, int32_t bh) {
+            if (bw > 0 && bh > 0) bands.push_back({{{x, y}, {uint32_t(bw), uint32_t(bh)}}, 0, 1});
+        };
+        band(0, 0, iw, y0);             // above
+        band(0, y1, iw, ih - y1);       // below
+        band(0, y0, x0, y1 - y0);       // left
+        band(x1, y0, iw - x1, y1 - y0); // right
+        VkClearAttachment black{};
+        black.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        black.clearValue.color = {{0, 0, 0, 1}};
+        if (!bands.empty()) vkCmdClearAttachments(cb, 1, &black, uint32_t(bands.size()), bands.data());
+    }
     if (!fill) RenderUi();
     if (dynamic_)
         end_rendering_(cb);

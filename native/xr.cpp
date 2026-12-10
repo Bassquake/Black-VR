@@ -656,7 +656,11 @@ static XrQuaternionf WithAimFix(const XrQuaternionf& hand) {
     return QMul(hand, QMul(qy, qx));
 }
 
-static XrQuaternionf AimOrientation() { return WithAimFix(g_aim_pose.orientation); }
+// scoped (a scope's gun zoomed in): the aim is the head's. The scope's picture is the HUD's, which the head carries,
+// with its dot in the middle: the shots, the crosshair and the barrel's ray go where it looks
+std::atomic<bool> g_scope_gun{false};
+
+static XrQuaternionf AimOrientation() { return Scoped() ? g_aim_head : WithAimFix(g_aim_pose.orientation); }
 
 void SetAimFix(float pitch, float yaw) {
     g_aim_fix[0].store(pitch, std::memory_order_relaxed);
@@ -827,12 +831,27 @@ void SetAimZoom(float game_zoom) {
 
 float EyeZoom() { return g_eye_zoom.load(std::memory_order_relaxed); }
 
+std::atomic<bool> g_aimed_in{false};
+
+void SetAimedIn(bool on) { g_aimed_in.store(on, std::memory_order_relaxed); }
+
+bool Scoped() { return g_scope_gun.load(std::memory_order_relaxed) && g_aimed_in.load(std::memory_order_relaxed); }
+
+void SetScopeGun(bool on) { g_scope_gun.store(on, std::memory_order_relaxed); }
+
 // the vulkan thread: the zoom EyeCamera last drew with and the eye's NDC it spread from (Unzoom)
 float g_zoom_drawn = 1;
 float g_zoom_at[2] = {0, 0};
 
 // where the drawn gun's aim (with its fix) falls in this eye's image, NDC (x right, y up); the centre if not ahead
 static void AimInEye(float l, float r, float u, float dn, float& cx, float& cy) {
+    // scoped: about straight ahead, the scope's middle on the HUD. Not the image's middle: each eye's view is off
+    // centre, so the two would spread from different places, a double picture
+    if (Scoped()) {
+        cx = -(r + l) / (r - l);
+        cy = -(u + dn) / (u - dn);
+        return;
+    }
     if (!g_draw_hand_ok) return;
     XrQuaternionf eye = RelativeToCamera(g_draw.pose).orientation;
     XrVector3f ahead = QRotate(WithAimFix(RelativeToCamera(g_draw_hand).orientation), {0, 0, -1});
@@ -1448,6 +1467,9 @@ void SetGunSide(float) {}
 bool GunTurned() { return false; }
 void SetGripFires(bool) {}
 void SetTwoHanded(bool) {}
+void SetScopeGun(bool) {}
+bool Scoped() { return false; }
+void SetAimedIn(bool) {}
 void AimUsed(float, float) {}
 bool GunWorld(const float*, float*) { return false; }
 bool HandCamera(float*) { return false; }

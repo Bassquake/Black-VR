@@ -80,6 +80,8 @@ bool EyeCamera(const float* projection, float eye[16], float eye_projection[16])
 // the eyes take a share (EyeZoom, any thread: 1 none); EyeCamera's projection narrows by it about where the gun
 // points, so the crosshair stays on the barrel; the gun's draws undo it (Unzoom, vulkan thread, on EyeCamera's last)
 void SetAimZoom(float game_zoom);
+// game thread: the game's zoom is at its aim's full (a scope shows its picture), not easing in or out
+void SetAimedIn(bool on);
 float EyeZoom();
 void Unzoom(float eye_projection[16]);
 // the eye's field of view as tangents (left and down negative), for what is shown at infinity ahead: the HUD
@@ -122,6 +124,10 @@ void SetGunSide(float metres);
 void SetGripFires(bool on);
 // the gun in hand can be held two-handed (the other hand's grip points it); not the pistols and the MAC-10
 void SetTwoHanded(bool on);
+// game thread: the gun in hand has a scope (the Walther 2000): zoomed in, the aim is the head's, the scope's
+void SetScopeGun(bool on);
+// any thread: the scope's gun zoomed in (its picture on the HUD, the eyes black around it)
+bool Scoped();
 // game thread: the yaw and pitch (degrees, the controller's) the camera took from Aim; then GunWorld, for the
 // game's view matrix, the world's change (row vectors) that moves what the game puts at its gun (muzzle flash,
 // tracers) onto the hand as the renderer draws the gun

@@ -217,11 +217,21 @@ void FieldOfView(X86Context& ctx, uint8_t*) {
     // the eyes zoom instead, a share of it (xr::SetAimZoom)
     if (xr::InPlay()) {
         xr::SetAimZoom(zoom);
+        // a scope's picture shows from the moment the zoom starts in, and goes the moment it backs out under the
+        // aim's full zoom (a scope's first step): between its steps it stays
+        static float last = 1;
+        static bool in = false;
+        if (aim <= 1 || zoom <= 1.001f) in = false;
+        else if (zoom > last) in = true;
+        else if (zoom < last && zoom < aim * 0.999f) in = false;
+        last = zoom;
+        xr::SetAimedIn(in);
         g_gun = 1.0f;
         fov = float(kHeadsetCullFov);
         return;
     }
     xr::SetAimZoom(1);
+    xr::SetAimedIn(false);
     float view = 1 + (Widen(game::Opt().fov) - 1) * hip;
     g_gun = view / (1 + (Widen(game::Opt().viewmodel_fov) - 1) * hip);
     if (view != 1) fov = std::atan(std::tan(fov * kHalf) * view) / kHalf;
