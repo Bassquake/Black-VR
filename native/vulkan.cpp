@@ -1335,19 +1335,57 @@ private:
         proj_seen_n_ = 0;
     }
     bool IsCamera(const float* p) const { return camera_known_ ? SameProj(camera_proj_, p) : false; }
-    // targets the scene's world geometry samples as a texture (depth tested): the sky's clouds, which the game
-    // draws each frame with the camera's projection left set. They are not views, so they keep the game's own
-    // drawing: taking the eye warped the clouds with the head, and differently for each eye
-    std::set<uint32_t> world_textures_;
+    // targets the scene's world geometry samples as a texture (depth tested) and no full screen pass reads (not
+    // depth tested): the sky's clouds, which the game draws each frame with the camera's projection left set. They
+    // are not views, so they keep the game's own drawing: taking the eye warped the clouds with the head, and
+    // differently for each eye. The glow buffer is sampled by lamps too, but blurred and composited over the
+    // screen, so a view: its light beams take the eye
+    std::set<uint32_t> world_textures_, screen_images_;
     void SeeWorldTextures(const State& s, const DrawTextures& st) {
-        if (!xr::StereoFrame() || !IsScene(draw_rt_) || !s.rs[kRsZEnable]) return;
+        if (!xr::StereoFrame()) return;
+        // depth tested outside the scene: neither
+        bool world = IsScene(draw_rt_) && s.rs[kRsZEnable];
+        if (!world && s.rs[kRsZEnable]) return;
+        std::set<uint32_t>& to = world ? world_textures_ : screen_images_;
         for (uint32_t i = 0; i < 4; i++) {
             TextureDesc td;
-            if (st.rt[i] && s.textures[i] && Describe(s.textures[i], td) && world_textures_.size() < 64)
-                world_textures_.insert(td.data);
+            if (!st.rt[i] || !s.textures[i] || !Describe(s.textures[i], td) || to.size() >= 64) continue;
+            to.insert(td.data);
+            if (!world && (td.width != scene_gw_ || td.height != scene_gh_)) per_eye_.insert(td.data);
         }
     }
-    bool IsWorldTexture(const Target* t) const { return t && world_textures_.count(t->data); }
+    // the screen images other than the scene (the glow buffers): one each eye. The game carries them from frame to
+    // frame, fading the last into the next, and the eyes take turns: the other eye's beams showed as a faint copy
+    // beside each, outward
+    std::set<uint32_t> per_eye_;
+    // the glow's trail: the game blends each frame's glow into the image it kept (ONE, SRC_ALPHA: the old one scaled
+    // by the new one's alpha), and lays that over the scene. In the headset each eye's last is two frames old and
+    // the compositor moves the picture with the head, so the beams' trail lagged, wobbling as the head moved: the
+    // kept image is not carried, the new glow alone. trail_ is the image the scene's composite reads
+    static constexpr uint64_t kGlowProgram = 0x6b8d650789948b73ull;
+    static constexpr uint32_t kBlendOne = 1, kBlendSrcAlpha = 0x302;
+    uint32_t trail_ = 0;
+    bool DropsGlowTrail(const State& s, const DrawTextures& st) {
+        if (!xr::StereoFrame() || !s.vs || s.vs->hash != kGlowProgram || !draw_rt_ ||
+            !SimpleState(s, kMBlendEnable) || SimpleState(s, kMSrcBlend) != kBlendOne ||
+            SimpleState(s, kMDestBlend) != kBlendSrcAlpha)
+            return false;
+        TextureDesc td;
+        if (!st.rt[0] || !s.textures[0] || !Describe(s.textures[0], td)) return false;
+        if (IsScene(draw_rt_)) {
+            trail_ = td.data;
+            return false;
+        }
+        return draw_rt_->data == trail_;
+    }
+    uint64_t Key(uint32_t data, bool depth) const {
+        uint64_t k = TargetMapKey(data, depth);
+        if (!depth && xr::StereoFrame() && xr::FrameEye() == 1 && per_eye_.count(data)) k |= uint64_t(1) << 40;
+        return k;
+    }
+    bool IsWorldTexture(const Target* t) const {
+        return t && world_textures_.count(t->data) && !screen_images_.count(t->data);
+    }
     bool IsScene(const Target* t) const {
         return t && !t->depth && scene_gw_ && t->gw == scene_gw_ && t->gh == scene_gh_;
     }
@@ -2713,7 +2751,7 @@ Target* VulkanBackend::FindTarget(const Surface& s, bool depth) {
     if (!s.header) return nullptr;
     uint32_t data = mem::VirtualFromPhysical(s.data), gw, gh;
     SurfaceSize(s, gw, gh);
-    auto it = targets_.find(TargetMapKey(data, depth));
+    auto it = targets_.find(Key(data, depth));
     if (it == targets_.end() || it->second.gw != gw || it->second.gh != gh) return nullptr;
     return &it->second;
 }
@@ -2730,7 +2768,7 @@ Target* VulkanBackend::EnsureTarget(const Surface& s, bool depth) {
     if (!s.header) return nullptr;
     uint32_t data = mem::VirtualFromPhysical(s.data), gw, gh;
     SurfaceSize(s, gw, gh);
-    uint64_t key = TargetMapKey(data, depth);
+    uint64_t key = Key(data, depth);
     auto it = targets_.find(key);
     if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) return &it->second;
     if (it != targets_.end()) ReleaseTarget(it);
@@ -3078,7 +3116,7 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures& 
     const FormatInfo& fi = Format(d.format);
     info.kind = TextureKind(d);
     info.rect = d.linear;
-    auto tit = targets_.find(TargetMapKey(d.data, fi.depth));
+    auto tit = targets_.find(Key(d.data, fi.depth));
     if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed)
         return BindTargetTexture(s, stage, d, tit->second, true, stages);
     return BindGuestTexture(s, stage, d, fi, stages);
@@ -3278,6 +3316,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
 
     PsoKey k;
     BuildPipelineKey(s, a, sh, k);
+    if (DropsGlowTrail(s, stages)) k.dst = 0;  // ZERO: the new glow alone
     VkPipeline pipe = EnsurePipeline(k, sh.vs, sh.ps);
     if (!pipe) return;
 
@@ -3655,7 +3694,7 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
 // ---- read-backs
 
 void VulkanBackend::Sync(uint32_t data, uint32_t) {
-    auto it = targets_.find(TargetMapKey(data, false));
+    auto it = targets_.find(Key(data, false));
     if (it == targets_.end() || !it->second.drawn) return;
     Target& t = it->second;
     Image down;
@@ -3701,7 +3740,7 @@ bool VulkanBackend::DeliverLate(uint32_t data) {
 }
 
 void VulkanBackend::RecordLate(uint32_t data) {
-    auto it = targets_.find(TargetMapKey(data, false));
+    auto it = targets_.find(Key(data, false));
     if (it == targets_.end()) return;
     Target& t = it->second;
     t.sig = MemSig(t.data, t.bytes);

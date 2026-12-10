@@ -73,6 +73,8 @@ void EndFrame();
 // game's perspective projection (Direct3D row vectors, clip = p * world * view * projection), the eye's change to
 // the camera (view' = view * eye) and its projection with the game's near and far; false for any other projection
 bool StereoFrame();
+// the eye this frame draws (0 left, 1 right), while StereoFrame
+int FrameEye();
 bool EyeCamera(const float* projection, float eye[16], float eye_projection[16]);
 // the aim's zoom in the headset: game thread, the game's (1 from the hip, its sights' or scope's aimed in), of which
 // the eyes take a share (EyeZoom, any thread: 1 none); EyeCamera's projection narrows by it about where the gun

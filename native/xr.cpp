@@ -667,6 +667,8 @@ bool InPlay() { return g_in_play; }
 
 bool StereoFrame() { return g_stereo && g_frame.kind == Frame::kEye; }
 
+int FrameEye() { return g_frame.eye; }
+
 bool Aim(float& yaw, float& pitch) {
     if (!g_in_play || !g_head || !g_hand_space) return false;
     XrTime t = g_latest_time.load();
@@ -1429,6 +1431,7 @@ void RenderSize(uint32_t& w, uint32_t& h) { w = h = 0; }
 Frame BeginFrame() { return {}; }
 void EndFrame() {}
 bool StereoFrame() { return false; }
+int FrameEye() { return 0; }
 bool EyeCamera(const float*, float*, float*) { return false; }
 void Unzoom(float*) {}
 void SetAimZoom(float) {}
