@@ -659,8 +659,14 @@ static XrQuaternionf WithAimFix(const XrQuaternionf& hand) {
 // scoped (a scope's gun zoomed in): the aim is the head's. The scope's picture is the HUD's, which the head carries,
 // with its dot in the middle: the shots, the crosshair and the barrel's ray go where it looks
 std::atomic<bool> g_scope_gun{false};
+// scoped, the hand still nudges the aim: its turn since the scope went in (in the head's space), a share of it and
+// a few degrees at most; the scope's picture pans with it (AimInEye). The aim, and where it is in the head (tangents)
+XrQuaternionf g_scope_aim{0, 0, 0, 1};
+std::atomic<float> g_scope_tan[2] = {0.0f, 0.0f};
+constexpr float kScopeShare = 0.5f;
+constexpr float kScopeMost = 8 / 57.29578f;
 
-static XrQuaternionf AimOrientation() { return Scoped() ? g_aim_head : WithAimFix(g_aim_pose.orientation); }
+static XrQuaternionf AimOrientation() { return Scoped() ? g_scope_aim : WithAimFix(g_aim_pose.orientation); }
 
 void SetAimFix(float pitch, float yaw) {
     g_aim_fix[0].store(pitch, std::memory_order_relaxed);
@@ -672,6 +678,31 @@ bool InPlay() { return g_in_play; }
 bool StereoFrame() { return g_stereo && g_frame.kind == Frame::kEye; }
 
 int FrameEye() { return g_frame.eye; }
+
+// the game thread, the head just found: the scope's aim, the head's turned by the hand's nudge
+static void ScopeNudge() {
+    static bool was = false;
+    static XrQuaternionf start{0, 0, 0, 1};
+    XrQuaternionf inv{-g_aim_head.x, -g_aim_head.y, -g_aim_head.z, g_aim_head.w};
+    XrQuaternionf rel = QMul(inv, g_aim_pose.orientation);
+    bool scoped = Scoped();
+    if (scoped && !was) start = rel;
+    was = scoped;
+    float yaw = 0, pitch = 0;
+    if (scoped) {
+        XrVector3f f = QRotate(QMul(rel, {-start.x, -start.y, -start.z, start.w}), {0, 0, -1});
+        yaw = std::clamp(std::atan2(f.x, -f.z) * kScopeShare, -kScopeMost, kScopeMost);
+        pitch = std::clamp(std::atan2(f.y, std::hypot(f.x, f.z)) * kScopeShare, -kScopeMost, kScopeMost);
+    }
+    // right is a turn about y the other way; up about x
+    XrQuaternionf qy{0, std::sin(-yaw / 2), 0, std::cos(-yaw / 2)};
+    XrQuaternionf qx{std::sin(pitch / 2), 0, 0, std::cos(pitch / 2)};
+    XrQuaternionf nudge = QMul(qy, qx);
+    g_scope_aim = QMul(g_aim_head, nudge);
+    XrVector3f d = QRotate(nudge, {0, 0, -1});
+    g_scope_tan[0].store(d.x / -d.z, std::memory_order_relaxed);
+    g_scope_tan[1].store(d.y / -d.z, std::memory_order_relaxed);
+}
 
 bool Aim(float& yaw, float& pitch) {
     if (!g_in_play || !g_head || !g_hand_space) return false;
@@ -691,6 +722,7 @@ bool Aim(float& yaw, float& pitch) {
         !(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))
         return false;
     g_aim_head = loc.pose.orientation;
+    ScopeNudge();
     XrVector3f f = QRotate(loc.pose.orientation, {0, 0, -1});
     constexpr float kDeg = 57.29578f;
     yaw = std::atan2(-f.x, -f.z) * kDeg;
@@ -844,12 +876,16 @@ float g_zoom_drawn = 1;
 float g_zoom_at[2] = {0, 0};
 
 // where the drawn gun's aim (with its fix) falls in this eye's image, NDC (x right, y up); the centre if not ahead
-static void AimInEye(float l, float r, float u, float dn, float& cx, float& cy) {
-    // scoped: about straight ahead, the scope's middle on the HUD. Not the image's middle: each eye's view is off
-    // centre, so the two would spread from different places, a double picture
+static void AimInEye(float l, float r, float u, float dn, float zoom, float& cx, float& cy) {
+    // scoped: the nudged aim (a, NDC) brought to straight ahead (s), the scope's middle on the HUD: zoom a + t = s,
+    // as zoom ndc + (1 - zoom) c. Not about the image's middle: each eye's view is off centre, so the two would
+    // spread from different places, a double picture
     if (Scoped()) {
-        cx = -(r + l) / (r - l);
-        cy = -(u + dn) / (u - dn);
+        float sx = -(r + l) / (r - l), sy = -(u + dn) / (u - dn);
+        float ax = (2 * g_scope_tan[0].load(std::memory_order_relaxed) - (r + l)) / (r - l);
+        float ay = (2 * g_scope_tan[1].load(std::memory_order_relaxed) - (u + dn)) / (u - dn);
+        cx = (sx - zoom * ax) / (1 - zoom);
+        cy = (sy - zoom * ay) / (1 - zoom);
         return;
     }
     if (!g_draw_hand_ok) return;
@@ -893,7 +929,7 @@ bool EyeCamera(const float* p, float eye[16], float proj[16]) {
     // the aim's zoom: the same image over a narrower view (the off-centre terms are ratios, unchanged)
     float zoom = EyeZoom();
     float cx = 0, cy = 0;
-    if (zoom != 1) AimInEye(l, r, u, dn, cx, cy);
+    if (zoom != 1) AimInEye(l, r, u, dn, zoom, cx, cy);
     g_zoom_drawn = zoom;
     g_zoom_at[0] = cx;
     g_zoom_at[1] = cy;
@@ -1073,6 +1109,24 @@ void SyncInput() {
     g_panel_combo = both;
     if (thumb_l && !both) p.buttons |= 1 << 6;
     if (thumb_r && !both) p.buttons |= 1 << 7;
+    // a scope's gun fires only scoped (from the hip its aim is the sideways rest's): the trigger pulled unscoped
+    // clicks the right thumb, which scopes in, and fires nothing till it is let go and pulled again
+    static bool held_off = false, was_pulled = false;
+    static int tap = 0;
+    // a light touch of the trigger is pulled (the game fires on little of it), past a rest's noise
+    bool pulled = p.analog[7] > 8;
+    bool unscoped = g_scope_gun.load(std::memory_order_relaxed) && !Scoped();
+    if (unscoped && pulled) {
+        if (!was_pulled) tap = 6;  // syncs: long enough for the game's poll to see the press
+        held_off = true;
+    }
+    if (!pulled) held_off = false;
+    was_pulled = pulled;
+    if (held_off || unscoped) p.analog[7] = 0;
+    if (tap > 0) {
+        if (Scoped()) tap = 0;
+        else tap--, p.buttons |= 1 << 7;
+    }
     std::lock_guard lock(g_input_lock);
     g_pad = p;
     g_grip[0] = grip_l;
