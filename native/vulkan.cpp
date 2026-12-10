@@ -1335,6 +1335,19 @@ private:
         proj_seen_n_ = 0;
     }
     bool IsCamera(const float* p) const { return camera_known_ ? SameProj(camera_proj_, p) : false; }
+    // targets the scene's world geometry samples as a texture (depth tested): the sky's clouds, which the game
+    // draws each frame with the camera's projection left set. They are not views, so they keep the game's own
+    // drawing: taking the eye warped the clouds with the head, and differently for each eye
+    std::set<uint32_t> world_textures_;
+    void SeeWorldTextures(const State& s, const DrawTextures& st) {
+        if (!xr::StereoFrame() || !IsScene(draw_rt_) || !s.rs[kRsZEnable]) return;
+        for (uint32_t i = 0; i < 4; i++) {
+            TextureDesc td;
+            if (st.rt[i] && s.textures[i] && Describe(s.textures[i], td) && world_textures_.size() < 64)
+                world_textures_.insert(td.data);
+        }
+    }
+    bool IsWorldTexture(const Target* t) const { return t && world_textures_.count(t->data); }
     bool IsScene(const Target* t) const {
         return t && !t->depth && scene_gw_ && t->gw == scene_gw_ && t->gh == scene_gh_;
     }
@@ -3256,6 +3269,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
 
     DrawTextures stages;
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
+    SeeWorldTextures(s, stages);
     if (!game::Opt().bloom && GlowComposite(s, stages)) return;
     PixelKey pk = MakePixelKey(s, stages.info);
     sh.pkey = Hash(&pk, sizeof(pk));
@@ -3317,7 +3331,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         bool done = false;
         bool persp = xr::StereoFrame() && xr::EyeCamera(proj, eye, eye_proj);
         if (persp && IsScene(draw_rt_)) SeeProj(proj);
-        bool camera = camera_known_ ? IsCamera(proj) : IsScene(draw_rt_);
+        bool camera = (camera_known_ ? IsCamera(proj) : IsScene(draw_rt_)) && !IsWorldTexture(draw_rt_);
         // the HUD's panel (ext.x > 0 in the shader, or a whole draw's wvp): at infinity straight ahead, kHudTan
         // wide each side, the same place for both eyes, where an eye's image whole would spread the HUD to the
         // edges of sight and off centre. For the scene's draws that read no render target: the full screen
